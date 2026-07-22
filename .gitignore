@@ -1,5 +1,19 @@
-build/*
-install/*
+v1/build/*
+v1/install/*
+v2/build/*
+v2/install/*
 log/*
 site/*
-src/ship/case_studies/*
+v1/src/ship/case_studies/*
+v2/src/ship/case_studies/*
+Runs/*
+simulator/RunningData/*
+simulator/recording_*.csv
+sandbox/route_ga_test/output/*
+
+# Windows/WSL mount sidecar files
+*Zone.Identifier*
+
+# Python bytecode cache
+__pycache__/
+*.pyc

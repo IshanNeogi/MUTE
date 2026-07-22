@@ -1,0 +1,11 @@
+m0_1:
+  ros__parameters:
+    depth: 12.0
+    heading: 0.0
+    latitude: 49.102578
+    longitude: -123.542855
+    speed: 2.2
+    topic: m0_1_state
+sim_parameters:
+  start_clock: 1
+  end_clock: 630

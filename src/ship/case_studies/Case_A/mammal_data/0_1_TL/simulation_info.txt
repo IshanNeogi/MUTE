@@ -1,2 +1,0 @@
-ETA: 585
-Simulation Time: 585.00 minutes

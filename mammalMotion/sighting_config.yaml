@@ -1,0 +1,70 @@
+# MUTE — SRKW Sighting Configuration
+# Used by: layer1_visualizer.py
+#
+# HOW TO USE:
+#   Only one 'sighting:' block must be active at a time.
+#   To switch sighting: comment out the current active block
+#   and uncomment the block you want.
+#
+# FIELDS:
+#   lat         decimal degrees north (WGS84)
+#   lon         decimal degrees west, negative (WGS84)
+#   direction   cardinal direction of travel at sighting time
+#               (N / NE / E / SE / S / SW / W / NW — or null if unknown)
+#   speed_kmh   observed pod speed in km/h  (null = use model default ~12 km/h)
+#   description label shown on the output plot
+
+
+# ══════════════════════════════════════════════════════════════
+#  ACTIVE SIGHTING  (currently: Haro Strait)
+# ══════════════════════════════════════════════════════════════
+# sighting:
+#   lat: 48.57
+#   lon: -123.17
+#   direction: SW
+#   speed_kmh: null
+#   description: "Haro Strait — classic SRKW summer foraging area"
+
+
+# ── Boundary Pass  (common J/K/L pod transit route) ──────────
+# sighting:
+#   lat: 48.79
+#   lon: -123.05
+#   direction: S
+#   speed_kmh: null
+#   description: "Boundary Pass — transit route"
+
+
+# ── San Juan Channel  (foraging, productive area) ────────────
+# sighting:
+#   lat: 48.53
+#   lon: -122.98
+#   direction: null
+#   speed_kmh: null
+#   description: "San Juan Channel — foraging area"
+
+
+# ── Active Pass  (narrow channel, Gulf Islands) ──────────────
+# sighting:
+#   lat: 48.87
+#   lon: -123.37
+#   direction: SE
+#   speed_kmh: null
+#   description: "Active Pass — narrow channel transit"
+
+
+# ── Swanson Channel  (southern Gulf Islands) ─────────────────
+# sighting:
+#   lat: 48.72
+#   lon: -123.22
+#   direction: null
+#   speed_kmh: null
+#   description: "Swanson Channel"
+
+# ── Strait of Georgia — south of Fraser delta (closer to Vancouver) ─
+sighting:
+  lat: 49.10
+  lon: -123.35
+  direction: S
+  speed_kmh: null
+  description: "Strait of Georgia — south of Fraser delta, near Vancouver"

@@ -1,0 +1,24 @@
+sightings:
+  - lat: 49.10
+    lon: -123.35
+    direction: S
+    speed_kmh: null
+    sighted_at: "2026-07-12 22:00 PDT"
+    species: 0
+    description: "Strait of Georgia — south of Fraser delta"
+
+  - lat: 48.20
+    lon: -123.80
+    direction: W
+    speed_kmh: null
+    sighted_at: "2026-07-13 03:30 PDT"
+    species: 0
+    description: "Juan de Fuca Strait — west of Victoria, heading toward open ocean"
+
+  - lat: 48.58
+    lon: -123.18
+    direction: SW
+    speed_kmh: null
+    sighted_at: "2026-07-13 07:15 PDT"
+    species: 0
+    description: "Haro Strait — north of Victoria, between the Strait of Georgia and Juan de Fuca sightings"

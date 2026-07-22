@@ -3,8 +3,6 @@ import os
 import subprocess
 import yaml
 
-prefix="src"
-
 def add_git_submodule(repo_name, repo_url, repo_version):
     subprocess.call(['git', 'submodule', 'add', '-b', repo_version, repo_url, repo_name])
 
@@ -15,11 +13,11 @@ def is_submodule(repo_name):
     except subprocess.CalledProcessError:
         return False 
 
-def parse_repos_file(file_path):
+def parse_repos_file(file_path, prefix):
     with open(file_path, 'r') as file:
         repos_data = yaml.safe_load(file)
         repositories = repos_data['repositories']
-        
+
         for repo_name, repo_info in repositories.items():
             if 'type' in repo_info and repo_info['type'] == 'git':
                 repo_url = repo_info['url']
@@ -30,9 +28,8 @@ def parse_repos_file(file_path):
                     add_git_submodule(submodule_name, repo_url, repo_version)
                     print(f"Added {repo_name} as a submodule.")
 
-# Find .repos files within the src directory
-repos_files = glob.glob('src/**/*.repos', recursive=True)
-
-# Process each .repos file
-for repos_file in repos_files:
-    parse_repos_file(repos_file)
+# Find .repos files within either workspace's src directory (v1/src and v2/src)
+for prefix in ('v1/src', 'v2/src'):
+    repos_files = glob.glob(f'{prefix}/**/*.repos', recursive=True)
+    for repos_file in repos_files:
+        parse_repos_file(repos_file, prefix)

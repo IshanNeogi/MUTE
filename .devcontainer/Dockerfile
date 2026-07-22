@@ -1,4 +1,4 @@
-FROM althack/ros2:humble-dev
+FROM ghcr.io/athackst/ros2:humble-dev
 
 ENV DISPLAY=:0
 
@@ -97,6 +97,8 @@ RUN pip3 install git-lfs
 # PBML:
 RUN pip install mesh-to-sdf
 RUN pip install pyglet==v1.5.28
+# Pin NumPy below 2.0 — OMPL Python bindings were compiled against NumPy 1.x
+RUN pip3 install "numpy<2"
 
 RUN apt update && apt install -y msttcorefonts
 

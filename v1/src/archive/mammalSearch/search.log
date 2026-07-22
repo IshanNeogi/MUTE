@@ -1,0 +1,126 @@
+2026-06-26 17:37:24 [INFO   ] ════════════════════════════════════════════════════════
+2026-06-26 17:37:24 [INFO   ]   mammalSearch — Whale Hotline SRKW poller
+2026-06-26 17:37:24 [INFO   ] ════════════════════════════════════════════════════════
+2026-06-26 17:37:24 [INFO   ]   Area    : 48.85°N  -123.5°E  radius=100 mi
+2026-06-26 17:37:24 [INFO   ]   Window  : last 3 days
+2026-06-26 17:37:24 [INFO   ]   Species : orca
+2026-06-26 17:37:24 [INFO   ]   Output  : /workspaces/MUTE/mammalSearch/sightings.yaml
+2026-06-26 17:37:24 [INFO   ]   Log     : /workspaces/MUTE/mammalSearch/search.log
+2026-06-26 17:37:24 [INFO   ]   Polling : every 60s  |  Ctrl+C to stop
+2026-06-26 17:37:24 [INFO   ] ────────────────────────────────────────────────────────
+2026-06-26 17:37:24 [INFO   ] Poll #1  —  window: 2026-06-23 17:37Z → now
+2026-06-26 17:37:24 [DEBUG  ] GET https://hotline.whalemuseum.org/api.json?species=orca&after=2026-06-23T17%3A37%3A24Z&near=48.85%2C-123.5%2C100&per_page=100
+2026-06-26 17:37:24 [ERROR  ]   Network error: [Errno -2] Name or service not known
+2026-06-26 17:37:24 [INFO   ]   Wrote 0 sighting(s) → sightings.yaml
+2026-06-26 17:37:24 [INFO   ]   Sleeping 60s...
+2026-06-26 17:37:32 [INFO   ] Interrupted — shutting down cleanly.
+2026-06-26 10:40:16 [INFO   ] ════════════════════════════════════════════════════════
+2026-06-26 10:40:16 [INFO   ]   mammalSearch — Whale Hotline SRKW poller
+2026-06-26 10:40:16 [INFO   ] ════════════════════════════════════════════════════════
+2026-06-26 10:40:16 [INFO   ]   Area    : 48.85°N  -123.5°E  radius=100 mi
+2026-06-26 10:40:16 [INFO   ]   Window  : last 3 days
+2026-06-26 10:40:16 [INFO   ]   Species : orca
+2026-06-26 10:40:16 [INFO   ]   Output  : C:\Users\ishan\Desktop\UBC\Research\MELOProject\MUTE\mammalSearch\sightings.yaml
+2026-06-26 10:40:16 [INFO   ]   Log     : C:\Users\ishan\Desktop\UBC\Research\MELOProject\MUTE\mammalSearch\search.log
+2026-06-26 10:40:16 [INFO   ]   Polling : every 60s  |  Ctrl+C to stop
+2026-06-26 10:40:16 [INFO   ] ────────────────────────────────────────────────────────
+2026-06-26 10:40:16 [INFO   ] Poll #1  —  window: 2026-06-23 17:40Z → now
+2026-06-26 10:40:16 [DEBUG  ] GET https://hotline.whalemuseum.org/api.json?species=orca&after=2026-06-23T17%3A40%3A16Z&near=48.85%2C-123.5%2C100&per_page=100
+2026-06-26 10:40:16 [ERROR  ]   Network error: [Errno 11001] getaddrinfo failed
+2026-06-26 10:40:16 [INFO   ]   Wrote 0 sighting(s) → sightings.yaml
+2026-06-26 10:40:16 [INFO   ]   Sleeping 60s...
+2026-06-26 10:40:29 [INFO   ] Interrupted — shutting down cleanly.
+2026-06-26 10:48:19 [INFO   ] ════════════════════════════════════════════════════════
+2026-06-26 10:48:19 [INFO   ]   mammalSearch — iNaturalist SRKW observer
+2026-06-26 10:48:19 [INFO   ] ════════════════════════════════════════════════════════
+2026-06-26 10:48:19 [INFO   ]   Taxon   : Orcinus orca
+2026-06-26 10:48:19 [INFO   ]   Area    : SW(47.5,-125.0) → NE(50.0,-122.0)
+2026-06-26 10:48:19 [INFO   ]   Window  : last 3 day(s)
+2026-06-26 10:48:19 [INFO   ]   Output  : C:\Users\ishan\Desktop\UBC\Research\MELOProject\MUTE\mammalSearch\sightings.yaml
+2026-06-26 10:48:19 [INFO   ]   Log     : C:\Users\ishan\Desktop\UBC\Research\MELOProject\MUTE\mammalSearch\search.log
+2026-06-26 10:48:19 [INFO   ]   Polling : every 60s  |  Ctrl+C to stop
+2026-06-26 10:48:19 [INFO   ] ────────────────────────────────────────────────────────
+2026-06-26 10:48:19 [INFO   ] Poll #1  —  d1=2026-06-23
+2026-06-26 10:48:19 [DEBUG  ] GET https://api.inaturalist.org/v1/observations?taxon_name=Orcinus+orca&d1=2026-06-23&order_by=observed_on&order=desc&per_page=100&nelat=50.0&nelng=-122.0&swlat=47.5&swlng=-125.0
+2026-06-26 10:48:19 [INFO   ]   API returned 8 record(s)
+2026-06-26 10:48:19 [INFO   ] ── First record fields (verification) ──
+2026-06-26 10:48:19 [INFO   ]   'quality_grade'                → 'research'
+2026-06-26 10:48:19 [INFO   ]   'time_observed_at'             → '2026-06-24T23:13:37-07:00'
+2026-06-26 10:48:19 [INFO   ]   'taxon_geoprivacy'             → 'open'
+2026-06-26 10:48:19 [INFO   ]   'annotations'                  → '[]'
+2026-06-26 10:48:19 [INFO   ]   'uuid'                         → 'df88260b-cc53-4dd1-a836-3028696892e2'
+2026-06-26 10:48:19 [INFO   ]   'observed_on_details'          → "{'date': '2026-06-24', 'day': 24, 'month': 6, 'year': 2026, 'hour': 23, 'week': "
+2026-06-26 10:48:19 [INFO   ]   'id'                           → '375508554'
+2026-06-26 10:48:19 [INFO   ]   'cached_votes_total'           → '0'
+2026-06-26 10:48:19 [INFO   ]   'identifications_most_agree'   → 'True'
+2026-06-26 10:48:19 [INFO   ]   'created_at_details'           → "{'date': '2026-06-26', 'day': 26, 'month': 6, 'year': 2026, 'hour': 6, 'week': 2"
+2026-06-26 10:48:19 [INFO   ]   'species_guess'                → 'Orca'
+2026-06-26 10:48:19 [INFO   ]   'identifications_most_disagree' → 'False'
+2026-06-26 10:48:19 [INFO   ]   'tags'                         → '[]'
+2026-06-26 10:48:19 [INFO   ]   'positional_accuracy'          → '1612'
+2026-06-26 10:48:19 [INFO   ]   'comments_count'               → '1'
+2026-06-26 10:48:19 [INFO   ]   'site_id'                      → '5'
+2026-06-26 10:48:19 [INFO   ]   'created_time_zone'            → 'America/Vancouver'
+2026-06-26 10:48:19 [INFO   ]   'quality_grade_if_not_captive' → 'None'
+2026-06-26 10:48:19 [INFO   ]   'license_code'                 → 'cc-by-nc-sa'
+2026-06-26 10:48:19 [INFO   ]   'observed_time_zone'           → 'America/Vancouver'
+2026-06-26 10:48:19 [INFO   ]   'quality_metrics'              → '[]'
+2026-06-26 10:48:19 [INFO   ]   'public_positional_accuracy'   → '1612'
+2026-06-26 10:48:19 [INFO   ]   'reviewed_by'                  → '[384271, 524305, 734691, 4645092]'
+2026-06-26 10:48:19 [INFO   ]   'oauth_application_id'         → '2'
+2026-06-26 10:48:19 [INFO   ]   'flags'                        → '[]'
+2026-06-26 10:48:19 [INFO   ]   'created_at'                   → '2026-06-26T06:23:44-07:00'
+2026-06-26 10:48:19 [INFO   ]   'description'                  → 'None'
+2026-06-26 10:48:19 [INFO   ]   'time_zone_offset'             → '-08:00'
+2026-06-26 10:48:19 [INFO   ]   'project_ids_with_curator_id'  → '[]'
+2026-06-26 10:48:19 [INFO   ]   'observed_on'                  → '2026-06-24'
+2026-06-26 10:48:19 [INFO   ]   'observed_on_string'           → '2026-06-24 23:13:37'
+2026-06-26 10:48:19 [INFO   ]   'updated_at'                   → '2026-06-26T09:22:06-07:00'
+2026-06-26 10:48:19 [INFO   ]   'sounds'                       → '[]'
+2026-06-26 10:48:19 [INFO   ]   'place_ids'                    → '[6712, 7085, 9853, 27530, 50422, 59613, 65360, 66394, 66741, 67725, 92151, 92665'
+2026-06-26 10:48:19 [INFO   ]   'captive'                      → 'False'
+2026-06-26 10:48:19 [INFO   ]   'taxon'                        → "{'provisional': False, 'is_active': True, 'ancestry': '48460/1/2/355675/40151/84"
+2026-06-26 10:48:19 [INFO   ]   'ident_taxon_ids'              → '[48460, 1, 2, 355675, 40151, 848317, 848320, 848324, 152870, 925158, 152871, 424'
+2026-06-26 10:48:19 [INFO   ]   'outlinks'                     → '[]'
+2026-06-26 10:48:19 [INFO   ]   'faves_count'                  → '0'
+2026-06-26 10:48:19 [INFO   ]   'ofvs'                         → '[]'
+2026-06-26 10:48:19 [INFO   ]   'num_identification_agreements' → '3'
+2026-06-26 10:48:19 [INFO   ]   'preferences'                  → "{'prefers_community_taxon': None}"
+2026-06-26 10:48:19 [INFO   ]   'identification_disagreements_count' → '0'
+2026-06-26 10:48:19 [INFO   ]   'comments'                     → "[{'id': 22391093, 'uuid': 'cd5ed24f-e591-4031-b78a-b5d9ec9a5a28', 'user': {'id':"
+2026-06-26 10:48:19 [INFO   ]   'map_scale'                    → 'None'
+2026-06-26 10:48:19 [INFO   ]   'uri'                          → 'https://www.inaturalist.org/observations/375508554'
+2026-06-26 10:48:19 [INFO   ]   'project_ids'                  → '[]'
+2026-06-26 10:48:19 [INFO   ]   'community_taxon_id'           → '41521'
+2026-06-26 10:48:19 [INFO   ]   'geojson'                      → "{'type': 'Point', 'coordinates': [-123.1597051397, 49.3175030847]}"
+2026-06-26 10:48:19 [INFO   ]   'owners_identification_from_vision' → 'False'
+2026-06-26 10:48:19 [INFO   ]   'identifications_count'        → '3'
+2026-06-26 10:48:19 [INFO   ]   'obscured'                     → 'False'
+2026-06-26 10:48:19 [INFO   ]   'num_identification_disagreements' → '0'
+2026-06-26 10:48:19 [INFO   ]   'geoprivacy'                   → 'None'
+2026-06-26 10:48:19 [INFO   ]   'location'                     → '49.3175030847,-123.1597051397'
+2026-06-26 10:48:19 [INFO   ]   'votes'                        → '[]'
+2026-06-26 10:48:19 [INFO   ]   'spam'                         → 'False'
+2026-06-26 10:48:19 [INFO   ]   'user'                         → "{'id': 384271, 'login': 'mattrempel', 'spam': False, 'suspended': False, 'create"
+2026-06-26 10:48:19 [INFO   ]   'mappable'                     → 'True'
+2026-06-26 10:48:19 [INFO   ]   'identifications_some_agree'   → 'True'
+2026-06-26 10:48:19 [INFO   ]   'project_ids_without_curator_id' → '[]'
+2026-06-26 10:48:19 [INFO   ]   'place_guess'                  → 'West Vancouver, BC, Canada'
+2026-06-26 10:48:19 [INFO   ]   'identifications'              → "[{'id': 839026602, 'uuid': 'a4c35005-4409-492a-9a5a-27ead1d4b173', 'user': {'id'"
+2026-06-26 10:48:19 [INFO   ]   'project_observations'         → '[]'
+2026-06-26 10:48:19 [INFO   ]   'observation_photos'           → "[{'id': 634213188, 'position': 0, 'uuid': '2b5140f1-2b3c-4b06-aa65-2e2f75937e0d'"
+2026-06-26 10:48:19 [INFO   ]   'photos'                       → "[{'id': 686486344, 'license_code': 'cc-by-nc-sa', 'original_dimensions': {'width"
+2026-06-26 10:48:19 [INFO   ]   'faves'                        → '[]'
+2026-06-26 10:48:19 [INFO   ]   'non_owner_ids'                → "[{'id': 839047756, 'uuid': '811aad60-3943-4d1f-ada9-9bd4437165d0', 'user': {'id'"
+2026-06-26 10:48:19 [INFO   ] ─────────────────────────────────────────
+2026-06-26 10:48:19 [INFO   ]   ✓ [2026-06-24 23:13 PDT]  49.3175°N -123.1597°E  — West Vancouver, BC, Canada — research-grade
+2026-06-26 10:48:19 [INFO   ]   ✓ [2026-06-24 18:30 PDT]  49.0710°N -123.4559°E  — Cowichan Valley, BC, Canada — research-grade
+2026-06-26 10:48:19 [INFO   ]   ✓ [2026-06-24 12:35 PDT]  49.3080°N -123.4445°E  — Metro Vancouver, BC, Canada — T086As and T124As
+2026-06-26 10:48:19 [INFO   ]   ✓ [2026-06-23 19:05 PDT]  49.2013°N -123.5641°E  — Nanaimo, BC, Canada — T101s, T046B1s, T046C2, T124A4s
+2026-06-26 10:48:19 [INFO   ]   ✓ [2026-06-23 18:39 PDT]  49.3099°N -123.1370°E  — Stanley Park, Vancouver, BC, CA — research-grade
+2026-06-26 10:48:19 [INFO   ]   ✓ [2026-06-23 16:50 PDT]  48.9856°N -123.7024°E  — Cowichan Valley, BC, Canada — T002Cs — research-grade
+2026-06-26 10:48:19 [INFO   ]   ✓ [2026-06-23 15:27 PDT]  49.3128°N -123.1327°E  — Metro Vancouver, BC, Canada — T124A Kittiwake, T124A6 Kasuun
+2026-06-26 10:48:19 [INFO   ]   ✓ [2026-06-23 11:27 PDT]  49.2266°N -123.8874°E  — Nanaimo, BC, Canada — T046B1s
+2026-06-26 10:48:19 [INFO   ]   Wrote 8 sighting(s) → sightings.yaml
+2026-06-26 10:48:19 [INFO   ]   Sleeping 60s...
+2026-06-26 10:48:28 [INFO   ] Interrupted — shutting down cleanly.

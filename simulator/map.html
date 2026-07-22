@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MUTE Simulator</title>
+<script src="https://cdn.plot.ly/plotly-2.30.0.min.js" charset="utf-8"></script>
+<link  rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#1a1a2e;color:#eaeaea;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;height:100vh;overflow:hidden;display:flex;flex-direction:column}
+
+/* ── header ── */
+.header{background:#16213e;padding:8px 18px;border-bottom:1px solid #0f3460;display:flex;align-items:baseline;gap:14px;flex-shrink:0}
+.header h1{font-size:1.05rem;font-weight:600;color:#4CC9F0}
+.header .sub{color:#888;font-size:0.78rem}
+.conn-badge{margin-left:auto;display:flex;align-items:center;gap:5px;font-size:0.75rem;color:#555}
+.dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+.dot-live{background:#2ecc71;animation:blink 1.8s infinite}
+.dot-wait{background:#e67e22}
+.dot-dead{background:#e74c3c}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.3}}
+
+/* ── main grid ── */
+.main{flex:1;min-height:0;display:grid;grid-template-columns:1fr 300px;gap:10px;padding:10px;overflow:hidden}
+.left-col{display:flex;flex-direction:column;gap:8px;min-height:0;overflow:hidden}
+.map-wrap{flex:1;min-height:0;border-radius:8px;overflow:hidden;background:#16213e}
+#map{width:100%;height:100%}
+
+/* ── controls bar ── */
+.controls{flex-shrink:0;height:42px;background:#16213e;border-radius:8px;display:flex;align-items:center;gap:8px;padding:0 12px;border:1px solid #0f3460}
+.ctrl-btn{background:#0f3460;color:#4CC9F0;border:1px solid #4CC9F0;border-radius:5px;padding:4px 13px;cursor:pointer;font-size:0.8rem;white-space:nowrap;flex-shrink:0;transition:all .15s}
+.ctrl-btn:hover{background:#4CC9F0;color:#0f3460}
+.ctrl-btn.on{background:#4CC9F0;color:#0f3460;font-weight:600}
+.ctrl-btn.rec{border-color:#E74C3C;color:#E74C3C}
+.ctrl-btn.rec:hover{background:#E74C3C;color:#fff}
+.ctrl-btn.rec.on{background:#E74C3C;color:#fff}
+.rec-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#fff;margin-right:5px;animation:blink 1s infinite}
+/* .time-disp removed */
+.spd-group{margin-left:auto;display:flex;gap:3px}
+.spd-btn{background:#0f3460;color:#666;border:1px solid #0f3460;border-radius:4px;padding:3px 9px;cursor:pointer;font-size:0.72rem;transition:all .12s}
+.spd-btn:hover{color:#aaa}
+.spd-btn.active{background:rgba(76,201,240,.15);color:#4CC9F0;border-color:#4CC9F0;font-weight:600}
+.spd-btn.locked{cursor:not-allowed;opacity:.45;border-color:#E74C3C !important;color:#E74C3C !important;background:#0f3460 !important}
+#spd-lock-tip{display:none;position:fixed;background:#1a1a2e;border:1px solid #E74C3C;color:#E74C3C;font-size:.7rem;padding:6px 11px;border-radius:5px;pointer-events:none;z-index:9999;max-width:230px;line-height:1.5;box-shadow:0 2px 8px rgba(0,0,0,.5)}
+
+/* ── charts row ── */
+.charts-row{flex-shrink:0;height:185px;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.chart-box{background:#16213e;border-radius:8px;overflow:hidden}
+
+/* ── right sidebar ── */
+.right-col{overflow-y:auto;display:flex;flex-direction:column;gap:8px}
+.info-card{background:#16213e;border-radius:8px;padding:11px 13px;border:1px solid #0f3460;flex-shrink:0}
+.card-header{font-size:0.72rem;text-transform:uppercase;letter-spacing:.06em;color:#4CC9F0;margin-bottom:7px;font-weight:600}
+.info-row{display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-bottom:1px solid rgba(15,52,96,.55);font-size:.76rem}
+.info-row:last-child{border-bottom:none}
+.lbl{color:#888;flex-shrink:0}
+.val{color:#eaeaea;font-weight:500;text-align:right;margin-left:6px}
+.hl{color:#4CC9F0;font-weight:600}
+.val.dim{color:#555}
+
+/* ── finish banner ── */
+#done-banner{display:none;background:rgba(46,204,113,.12);border:1px solid rgba(46,204,113,.35);border-radius:5px;padding:6px 10px;font-size:.74rem;color:#2ecc71;text-align:center;margin-bottom:6px}
+
+/* ── mammal cards ── */
+.mammal-toggle{cursor:pointer;display:flex;align-items:center;margin-bottom:0;user-select:none}
+.mammal-toggle:hover{opacity:.85}
+.m-badge{margin-left:auto;font-size:.65rem;font-weight:400;letter-spacing:0;text-transform:none;opacity:.7}
+.m-arrow{margin-left:6px;font-size:.6rem;transition:transform .25s;flex-shrink:0}
+.m-arrow.open{transform:rotate(0deg)}
+.m-arrow.closed{transform:rotate(-90deg)}
+.mammal-body{overflow:hidden;transition:max-height .3s ease, opacity .25s ease;max-height:0;opacity:0}
+.mammal-body.open{max-height:340px;opacity:1}
+
+/* ── recording download links ── */
+#rec-link,#vid-link{display:none;font-size:.7rem;color:#4CC9F0;text-align:center;padding-top:6px;cursor:pointer;text-decoration:underline}
+
+/* ── ship clock ── */
+.clock-card{background:#16213e;border-radius:8px;padding:14px 13px 12px;border:1px solid #0f3460;flex-shrink:0;text-align:center}
+.clock-label{font-size:0.63rem;text-transform:uppercase;letter-spacing:.1em;color:#4CC9F0;font-weight:600;margin-bottom:4px}
+.clock-face{font-family:'Courier New',Courier,monospace;font-size:2.4rem;font-weight:700;color:#4CC9F0;letter-spacing:.06em;text-shadow:0 0 18px rgba(76,201,240,.5),0 0 6px rgba(76,201,240,.3);line-height:1;transition:color .3s}
+.clock-face.idle{color:rgba(76,201,240,.4);text-shadow:none}
+.clock-date{font-size:0.68rem;color:#aaa;margin-top:3px;letter-spacing:.03em}
+.clock-elapsed-row{display:flex;justify-content:space-between;align-items:center;margin-top:8px;padding-top:7px;border-top:1px solid #0f3460}
+.clock-elapsed-lbl{font-size:0.58rem;text-transform:uppercase;letter-spacing:.1em;color:#555;font-weight:600}
+.clock-elapsed-val{font-family:'Courier New',Courier,monospace;font-size:0.85rem;color:rgba(76,201,240,.6);letter-spacing:.04em}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>MUTE Simulator</h1>
+  <span class="sub" id="hdr-sub">Loading…</span>
+  <div class="conn-badge">
+    <span class="dot dot-wait" id="conn-dot"></span>
+    <span id="conn-text">Connecting…</span>
+  </div>
+</div>
+
+<div class="main">
+
+  <div class="left-col">
+    <div class="map-wrap"><div id="map"></div></div>
+
+    <div class="controls">
+      <button class="ctrl-btn"     id="play-btn"  onclick="handlePlay()">&#9654; Play</button>
+      <button class="ctrl-btn rec" id="rec-btn"     onclick="handleRecord()">&#9679; Record</button>
+      <button class="ctrl-btn"     id="restart-btn"  onclick="ctrl('reset')"   style="border-color:#888;color:#888;">&#8635; Restart</button>
+      <button class="ctrl-btn"     id="publish-btn"  onclick="handlePublish()" style="border-color:#2ECC71;color:#2ECC71;">&#8679; Publish State</button>
+      <button class="ctrl-btn" id="mission-log-btn" onclick="openMissionLog()" style="border-color:#9B59B6;color:#9B59B6;">&#128221; Mission Log</button>
+      <span id="opt-status" style="display:none;cursor:pointer;font-size:.72rem;font-weight:600;letter-spacing:.03em;padding:3px 10px;border-radius:4px;border:1px solid" onclick="openOptimizerLog()"></span>
+      <div class="spd-group" id="spd-group"></div>
+    </div>
+
+    <div class="charts-row">
+      <div class="chart-box" id="spd-chart"></div>
+      <div class="chart-box" id="cost-chart"></div>
+    </div>
+  </div>
+
+  <div class="right-col">
+
+    <div class="clock-card">
+      <div class="clock-label" id="clock-label">Vancouver Time</div>
+      <div class="clock-face idle" id="ship-clock">00:00:00</div>
+      <div class="clock-date" id="clock-date"></div>
+      <div class="clock-elapsed-row" id="clock-elapsed-row" style="display:none">
+        <span class="clock-elapsed-lbl">Elapsed</span>
+        <span class="clock-elapsed-val" id="clock-elapsed-val">00:00:00</span>
+      </div>
+    </div>
+
+    <div class="info-card">
+      <div class="card-header">&#128674; Ship</div>
+      <div id="done-banner">&#10003; Destination reached</div>
+      <div class="info-row"><span class="lbl">Name</span>        <span class="val" id="s-name">—</span></div>
+      <div class="info-row"><span class="lbl">Type</span>        <span class="val" id="s-type">—</span></div>
+      <div class="info-row"><span class="lbl">Length</span>      <span class="val" id="s-len">—</span></div>
+      <div class="info-row"><span class="lbl">ETA</span>         <span class="val" id="s-eta">—</span></div>
+      <div class="info-row"><span class="lbl">Total dist.</span> <span class="val dim" id="s-dist-total">—</span></div>
+      <div class="info-row"><span class="lbl">Speed</span>       <span class="val hl" id="s-spd">—</span></div>
+      <div class="info-row"><span class="lbl">Heading</span>     <span class="val" id="s-hdg">—</span></div>
+      <div class="info-row"><span class="lbl">Latitude</span>    <span class="val" id="s-lat">—</span></div>
+      <div class="info-row"><span class="lbl">Longitude</span>   <span class="val" id="s-lon">—</span></div>
+      <div class="info-row"><span class="lbl">Dist. traveled</span><span class="val" id="s-dist">—</span></div>
+      <div class="info-row"><span class="lbl">Progress</span>    <span class="val" id="s-pct">—</span></div>
+    </div>
+
+    <div class="info-card">
+      <div class="card-header">&#128176; Pilotage Cost</div>
+      <div class="info-row"><span class="lbl">Incurred</span>   <span class="val hl" id="c-now">—</span></div>
+      <div class="info-row"><span class="lbl">Elapsed</span>    <span class="val" id="c-elapsed">—</span></div>
+      <div class="info-row"><span class="lbl">Projected rem.</span><span class="val" id="c-remain">—</span></div>
+      <div class="info-row"><span class="lbl">Projected final</span><span class="val" id="c-final" style="font-weight:600">—</span></div>
+      <div class="info-row"><span class="lbl">Time rate</span>  <span class="val dim" id="c-time-rate">—</span></div>
+      <div class="info-row"><span class="lbl">Dist. rate</span> <span class="val dim" id="c-dist-rate">—</span></div>
+      <div id="rec-link" onclick="downloadCsv()" style="display:none">&#8659; Download CSV</div>
+      <a   id="vid-link" style="display:none">&#127909; Download video</a>
+    </div>
+
+    <div id="mammals-section" style="display:none;flex-direction:column;gap:8px;overflow-y:auto;max-height:42vh;padding-right:2px"></div>
+
+  </div>
+</div>
+
+<div id="spd-lock-tip"></div>
+<script>
+const SHIP_COLOR = '#4CC9F0';
+const TRAIL_CLR  = 'rgba(76,201,240,0.65)';
+const ROUTE_CLR  = 'rgba(180,180,200,0.2)';
+const OPT_ROUTE_CLR = '#E67E22';   // GA-optimized route overlay — distinct from the faint baseline line
+
+const CHART_BASE = {
+  paper_bgcolor: '#16213e',
+  plot_bgcolor:  '#0f3460',
+  font:   {color: '#eaeaea', size: 11},
+  margin: {l: 48, r: 10, t: 28, b: 35},
+  xaxis:  {title: 'Time (min)', color: '#888', gridcolor: '#1a1a2e', zeroline: false},
+  showlegend: false,
+};
+
+const SPEED_OPTS = [
+  {label: '1×',   factor: 1},
+  {label: '10×',  factor: 10},
+  {label: '60×',  factor: 60},
+  {label: '600×', factor: 600},
+];
+
+// ── Leaflet ────────────────────────────────────────────────────────────────
+const map = L.map('map', {zoomControl: true}).setView([49.1, -123.5], 9);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  attribution: '&copy; OpenStreetMap &copy; CartoDB',
+  subdomains: 'abcd', maxZoom: 18,
+}).addTo(map);
+
+let shipMarker = null, trailLine = null, trail = [], lastSimTime = -1;
+let _lastTrailSimTime  = -999;          // ship trail: only add every 1 sim-min
+const _lastMammalTrailSimTime = {};     // mammal trails: same gate per id
+let _realClockInterval = null;
+_startRealClock();   // show live Vancouver time before voyage starts
+
+// ── Mammals ────────────────────────────────────────────────────────────────
+const mammalMarkers  = {};
+const mammalLines    = {};
+const mammalTrails   = {};
+const mammalCards    = new Set();
+const mammalExpanded = {};   // id → bool (user override)
+
+function toggleMammal(id) {
+  mammalExpanded[id] = !mammalExpanded[id];
+  _applyExpand(id, mammalExpanded[id]);
+}
+
+function _applyExpand(id, open) {
+  const body  = document.getElementById(`m${id}-body`);
+  const arrow = document.getElementById(`m${id}-arrow`);
+  if (!body) return;
+  body.classList.toggle('open',   open);
+  arrow.classList.toggle('open',   open);
+  arrow.classList.toggle('closed', !open);
+}
+
+function ensureMammalCard(m) {
+  if (mammalCards.has(m.id)) return;
+  mammalCards.add(m.id);
+  mammalTrails[m.id]  = [];
+  mammalExpanded[m.id] = false;   // collapsed until departure
+
+  const card = document.createElement('div');
+  card.className = 'info-card';
+  card.id = `mammal-card-${m.id}`;
+  card.style.cssText = `border-left:3px solid ${m.color}; display:none;`;
+  card.innerHTML = `
+    <div class="card-header mammal-toggle" onclick="toggleMammal(${m.id})">
+      <span style="color:${m.color}">&#128011; ${m.name}</span>
+      <span class="m-badge" id="m${m.id}-badge" style="color:#2ecc71">Active</span>
+      <span class="m-arrow closed" id="m${m.id}-arrow">&#9654;</span>
+    </div>
+    <div class="mammal-body" id="m${m.id}-body">
+      <div class="info-row">
+        <span class="lbl">Species</span>
+        <span class="val" style="font-size:.7rem">${m.species_full}</span>
+      </div>
+      <div class="info-row">
+        <span class="lbl">Sighted</span>
+        <span class="val" style="font-size:.7rem">${m.sighted_at || '—'}</span>
+      </div>
+      <div class="info-row" style="align-items:flex-start">
+        <span class="lbl">Location</span>
+        <span class="val" style="font-size:.65rem;white-space:normal;text-align:right;line-height:1.3">${m.description || '—'}</span>
+      </div>
+      <div class="info-row">
+        <span class="lbl">Latitude</span>
+        <span class="val" id="m${m.id}-lat">—</span>
+      </div>
+      <div class="info-row">
+        <span class="lbl">Longitude</span>
+        <span class="val" id="m${m.id}-lon">—</span>
+      </div>
+      <div class="info-row">
+        <span class="lbl">Heading</span>
+        <span class="val" id="m${m.id}-hdg">—</span>
+      </div>
+      <div class="info-row">
+        <span class="lbl">Speed</span>
+        <span class="val" id="m${m.id}-spd">—</span>
+      </div>
+    </div>`;
+  const sec = document.getElementById('mammals-section');
+  sec.appendChild(card);
+  sec.style.display = 'flex';   // reveal section on first mammal
+}
+
+function updateMammal(m, simTime) {
+  ensureMammalCard(m);
+  const el = sfx => document.getElementById(`m${m.id}-${sfx}`);
+
+  const card = document.getElementById(`mammal-card-${m.id}`);
+
+  if (!m.active) {
+    card.style.display = 'none';
+    return;
+  }
+
+  // Reveal card (collapsed) on first activation
+  card.style.display = 'block';
+  el('lat').textContent   = `${m.lat.toFixed(5)}°N`;
+  el('lon').textContent   = `${m.lon.toFixed(5)}°E`;
+  el('hdg').textContent   = `${m.heading.toFixed(1)}°`;
+  el('spd').textContent   = `${m.speed_kn.toFixed(1)} kn`;
+
+  const ll = [m.lat, m.lon];
+  if (!mammalMarkers[m.id]) {
+    mammalMarkers[m.id] = L.circleMarker(ll, {
+      radius: 8, color: m.color, fillColor: m.color, fillOpacity: 0.85, weight: 2,
+    }).bindTooltip(m.name, {direction: 'top', offset: [0, -8]}).addTo(map);
+  } else {
+    mammalMarkers[m.id].setLatLng(ll);
+  }
+
+  if (!_lastMammalTrailSimTime[m.id] || simTime - _lastMammalTrailSimTime[m.id] >= 1.0) {
+    _lastMammalTrailSimTime[m.id] = simTime;
+    mammalTrails[m.id].push(ll);
+    if (mammalTrails[m.id].length > 600) mammalTrails[m.id].shift();
+    if (mammalTrails[m.id].length > 1) {
+      if (!mammalLines[m.id]) {
+        mammalLines[m.id] = L.polyline(mammalTrails[m.id], {
+          color: m.color, weight: 2, opacity: 0.55, interactive: false,
+        }).addTo(map);
+      } else {
+        mammalLines[m.id].setLatLngs(mammalTrails[m.id]);
+      }
+    }
+  }
+}
+
+function resetMammals() {
+  Object.keys(mammalTrails).forEach(id => {
+    mammalTrails[id] = [];
+    if (mammalLines[id])   mammalLines[id].setLatLngs([]);
+    if (mammalMarkers[id]) { mammalMarkers[id].remove(); delete mammalMarkers[id]; }
+    mammalExpanded[id] = false;
+    _applyExpand(id, false);
+    const card = document.getElementById(`mammal-card-${id}`);
+    if (card) card.style.display = 'none';
+    const el = sfx => document.getElementById(`m${id}-${sfx}`);
+    ['lat','lon','hdg','spd'].forEach(sfx => { if (el(sfx)) el(sfx).textContent = '—'; });
+  });
+  // Hide the section header when no mammals are active
+  document.getElementById('mammals-section').style.display = 'none';
+}
+
+function shipIcon(hdg) {
+  return L.divIcon({
+    className: '',
+    html: `<div style="transform:rotate(${((hdg||0)+360)%360}deg);color:${SHIP_COLOR};font-size:24px;text-shadow:0 0 10px ${SHIP_COLOR},0 0 4px rgba(0,0,0,.8);line-height:1;user-select:none">▲</div>`,
+    iconSize: [24,24], iconAnchor: [12,12],
+  });
+}
+
+// ── Plotly charts ──────────────────────────────────────────────────────────
+Plotly.newPlot('spd-chart', [{
+  type:'scatter', x:[], y:[], mode:'lines', line:{color: SHIP_COLOR, width:2},
+}], Object.assign({}, CHART_BASE, {
+  title: {text:'Ship Speed',    font:{size:12, color: SHIP_COLOR}},
+  yaxis: {title:'Knots',        color:'#888', gridcolor:'#1a1a2e', zeroline:false},
+}), {responsive:true, displayModeBar:false});
+
+Plotly.newPlot('cost-chart', [{
+  type:'scatter', x:[], y:[], mode:'lines', line:{color:'#F39C12', width:2},
+}], Object.assign({}, CHART_BASE, {
+  title: {text:'Pilotage Cost', font:{size:12, color:'#F39C12'}},
+  yaxis: {title:'USD ($)',       color:'#888', gridcolor:'#1a1a2e', zeroline:false},
+}), {responsive:true, displayModeBar:false});
+
+let lastChartPush = 0;
+
+function pushCharts(t, spd, cost) {
+  const now = Date.now();
+  if (now - lastChartPush < 400) return;
+  lastChartPush = now;
+  Plotly.extendTraces('spd-chart',  {x:[[t]], y:[[spd]]},  [0]);
+  Plotly.extendTraces('cost-chart', {x:[[t]], y:[[cost]]}, [0]);
+}
+
+function clearCharts() {
+  Plotly.restyle('spd-chart',  {x:[[]], y:[[]]}, [0]);
+  Plotly.restyle('cost-chart', {x:[[]], y:[[]]}, [0]);
+  lastChartPush = 0;
+}
+
+// ── Speed buttons ──────────────────────────────────────────────────────────
+let _spdLocked = false;
+const _lockTip = document.getElementById('spd-lock-tip');
+
+const spdGroup = document.getElementById('spd-group');
+SPEED_OPTS.forEach(o => {
+  const b = document.createElement('button');
+  b.className = 'spd-btn'; b.textContent = o.label; b.dataset.factor = o.factor;
+  b.onclick = () => { if (!_spdLocked) ctrl('speed', o.factor); };
+  spdGroup.appendChild(b);
+});
+
+spdGroup.addEventListener('mousemove', e => {
+  if (!_spdLocked) return;
+  _lockTip.style.display = 'block';
+  _lockTip.style.left = (e.clientX + 14) + 'px';
+  _lockTip.style.top  = (e.clientY - 10) + 'px';
+});
+spdGroup.addEventListener('mouseleave', () => { _lockTip.style.display = 'none'; });
+
+// ── Route data ─────────────────────────────────────────────────────────────
+let route = null;
+let optRouteLine = null;
+let lastOptPathMtime = null;
+
+// Draws (or clears, if wps is empty/missing) the GA-optimized route overlay
+// alongside the baseline line — dashed + a distinct color so both are
+// visible at once rather than one replacing the other.
+function drawOptimizedRoute(wps) {
+  if (optRouteLine) { map.removeLayer(optRouteLine); optRouteLine = null; }
+  if (!wps || !wps.length) return;
+  const lls = wps.map(w => [w.lat, w.lon]);
+  optRouteLine = L.polyline(lls, {
+    color: OPT_ROUTE_CLR, weight: 2.5, dashArray: '6,6', interactive: false,
+  }).bindTooltip('Optimized route').addTo(map);
+}
+
+fetch('/route').then(r => r.json()).then(d => {
+  route = d;
+  document.getElementById('hdr-sub').textContent      = d.voyage_name || d.ship_name;
+  document.getElementById('s-name').textContent       = d.ship_name;
+  document.getElementById('s-type').textContent       = d.ship_type;
+  document.getElementById('s-len').textContent        = `${d.ship_length} ft`;
+  document.getElementById('s-eta').textContent        = `${d.total_time.toFixed(0)} min`;
+  document.getElementById('s-dist-total').textContent = `${d.total_dist_nm.toFixed(1)} NM`;
+
+  // Pilotage rates from config (not hardcoded in JS)
+  const tRate = d.pilotage_time_rate;
+  const dRate = d.pilotage_dist_rate;
+  document.getElementById('c-time-rate').textContent = `$${tRate.toLocaleString()} / day`;
+  document.getElementById('c-dist-rate').textContent = `$${dRate} / NM`;
+
+  // c-final is now dynamic (updated via SSE), show baseline estimate until first state arrives
+  const fc = dRate * d.total_dist_nm + tRate * d.total_time / (60 * 24);
+  document.getElementById('c-final').textContent = '$' + fc.toLocaleString(undefined, {maximumFractionDigits: 0}) + ' (baseline)';
+
+  const lls = d.waypoints.map(w => [w.lat, w.lon]);
+  const rl  = L.polyline(lls, {color: ROUTE_CLR, weight:2.5, interactive:false}).bindTooltip('Baseline route').addTo(map);
+  L.circleMarker([d.start.lat, d.start.lon], {radius:7, color:'#27AE60', fillColor:'#27AE60', fillOpacity:1, weight:2})
+   .bindTooltip('Start', {direction:'right'}).addTo(map);
+  L.circleMarker([d.end.lat, d.end.lon], {radius:7, color:'#E74C3C', fillColor:'#E74C3C', fillOpacity:1, weight:2})
+   .bindTooltip('End',   {direction:'right'}).addTo(map);
+  drawOptimizedRoute(d.optimized_waypoints);
+  map.fitBounds(rl.getBounds(), {padding:[30,30]});
+});
+
+// ── Apply incoming state ───────────────────────────────────────────────────
+function applyState(s) {
+  if (s.sim_time < 0.05 && lastSimTime > 1) {
+    trail = [];
+    _lastTrailSimTime = -999;
+    Object.keys(_lastMammalTrailSimTime).forEach(k => delete _lastMammalTrailSimTime[k]);
+    if (trailLine) trailLine.setLatLngs([]);
+    clearCharts();
+    resetMammals();
+    document.getElementById('done-banner').style.display = 'none';
+    updateClock({sim_clock: null});
+  }
+  lastSimTime = s.sim_time;
+
+  // clock activates on first play
+  updateClock(s);
+
+  const pb = document.getElementById('play-btn');
+  pb.classList.toggle('on', s.playing);
+  pb.innerHTML = s.playing ? '&#9646;&#9646; Pause' : '&#9654; Play';
+  updateOptStatus(s.opt_status, s.opt_msg);
+
+  // A fresh optimized_path.csv landed since we last checked — re-fetch /route
+  // (now carrying optimized_waypoints) and redraw the overlay, no page reload needed.
+  if (s.opt_path_mtime && s.opt_path_mtime !== lastOptPathMtime) {
+    lastOptPathMtime = s.opt_path_mtime;
+    fetch('/route').then(r => r.json()).then(d => drawOptimizedRoute(d.optimized_waypoints));
+  }
+
+  const done = !s.playing && s.sim_time >= s.eta - 0.5;
+  document.getElementById('done-banner').style.display = done ? 'block' : 'none';
+
+  _spdLocked = (s.opt_status === 'running');
+  document.querySelectorAll('.spd-btn').forEach(b => {
+    b.classList.toggle('active',  parseFloat(b.dataset.factor) === s.speed_factor);
+    b.classList.toggle('locked', _spdLocked);
+  });
+  if (_spdLocked) {
+    const pct = (s.opt_msg || '').match(/(\d+)%/);
+    const prog = pct ? ` (${pct[1]}% complete)` : '';
+    _lockTip.textContent = `Speed locked — optimizer running${prog}.\nWill unlock when optimization finishes.`;
+  } else {
+    _lockTip.style.display = 'none';
+  }
+
+  const rb = document.getElementById('rec-btn');
+  rb.classList.toggle('on', s.recording);
+  rb.innerHTML = s.recording ? '<span class="rec-dot"></span>Stop' : '&#9679; Record';
+
+  document.getElementById('s-spd').textContent  = `${s.speed_kn.toFixed(1)} kn`;
+  document.getElementById('s-hdg').textContent  = `${s.heading.toFixed(1)}°`;
+  document.getElementById('s-lat').textContent  = `${s.lat.toFixed(5)}°N`;
+  document.getElementById('s-lon').textContent  = `${s.lon.toFixed(5)}°E`;
+  document.getElementById('s-dist').textContent = `${s.cum_dist_nm.toFixed(1)} NM`;
+  document.getElementById('s-pct').textContent  = `${(s.sim_time / s.eta * 100).toFixed(1)} %`;
+
+  const rem = Math.max(0, s.eta - s.sim_time);
+  document.getElementById('c-now').textContent     = '$' + s.pilotage_cost.toLocaleString(undefined, {maximumFractionDigits: 0});
+  document.getElementById('c-elapsed').textContent = `${s.sim_time.toFixed(1)} min`;
+
+  const fmt$ = v => v == null ? '—' : '$' + Math.round(v).toLocaleString();
+  document.getElementById('c-remain').textContent = fmt$(s.proj_remaining);
+  document.getElementById('c-final').textContent  = fmt$(s.proj_final);
+
+  const ll = [s.lat, s.lon];
+  if (!shipMarker) {
+    shipMarker = L.marker(ll, {icon: shipIcon(s.heading), zIndexOffset: 1000})
+      .bindTooltip(route?.ship_name || 'Ship', {sticky:false, direction:'top', offset:[0,-14]})
+      .addTo(map);
+  } else {
+    shipMarker.setLatLng(ll).setIcon(shipIcon(s.heading));
+  }
+  if (s.sim_time - _lastTrailSimTime >= 1.0) {
+    _lastTrailSimTime = s.sim_time;
+    trail.push(ll);
+    if (trail.length > 2000) trail.shift();
+    if (!trailLine) {
+      trailLine = L.polyline(trail, {color: TRAIL_CLR, weight:3, interactive:false}).addTo(map);
+    } else {
+      trailLine.setLatLngs(trail);
+    }
+  }
+
+  if (s.playing) pushCharts(s.sim_time, s.speed_kn, s.pilotage_cost);
+
+  if (s.mammals) s.mammals.forEach(m => updateMammal(m, s.sim_time));
+}
+
+// ── Ship clock ─────────────────────────────────────────────────────────────
+function _vanNow() {
+  const now = new Date();
+  const hms = now.toLocaleTimeString('en-CA', {timeZone:'America/Vancouver', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false});
+  const date = now.toLocaleDateString('en-CA', {timeZone:'America/Vancouver', year:'numeric', month:'2-digit', day:'2-digit'});
+  const tz   = now.toLocaleTimeString('en-CA', {timeZone:'America/Vancouver', timeZoneName:'short'}).split(' ').at(-1);
+  return { hms, date, tz };
+}
+
+function _startRealClock() {
+  if (_realClockInterval) return;
+  const face = document.getElementById('ship-clock');
+  const dateEl = document.getElementById('clock-date');
+  function tick() {
+    const v = _vanNow();
+    face.textContent = v.hms;
+    dateEl.textContent = `${v.date} ${v.tz}`;
+  }
+  tick();
+  _realClockInterval = setInterval(tick, 1000);
+}
+
+function _stopRealClock() {
+  if (_realClockInterval) { clearInterval(_realClockInterval); _realClockInterval = null; }
+}
+
+function updateClock(s) {
+  const face     = document.getElementById('ship-clock');
+  const dateEl   = document.getElementById('clock-date');
+  const elRow    = document.getElementById('clock-elapsed-row');
+  const elVal    = document.getElementById('clock-elapsed-val');
+  const lbl      = document.getElementById('clock-label');
+
+  if (!s.sim_clock) {
+    // Not started yet — show live real Vancouver time
+    face.classList.add('idle');
+    lbl.textContent = 'Vancouver Time';
+    elRow.style.display = 'none';
+    _startRealClock();
+    return;
+  }
+
+  // Voyage started — switch to simulated time
+  _stopRealClock();
+  face.classList.remove('idle');
+  lbl.textContent = 'Vancouver Time (sim)';
+  face.textContent = s.sim_clock;
+  dateEl.textContent = `${s.sim_date} ${s.sim_tz}`;
+
+  // Elapsed row
+  const totalSec = s.sim_time * 60;
+  const hh = Math.floor(totalSec / 3600);
+  const mm = Math.floor((totalSec % 3600) / 60);
+  const ss = Math.floor(totalSec % 60);
+  elVal.textContent = `${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}:${String(ss).padStart(2,'0')}`;
+  elRow.style.display = 'flex';
+}
+
+// ── Controls ───────────────────────────────────────────────────────────────
+function handlePlay() {
+  ctrl(document.getElementById('play-btn').classList.contains('on') ? 'pause' : 'play');
+}
+
+let recActive      = false;
+let _mediaRecorder = null;
+let _videoChunks   = [];
+
+async function handleRecord() {
+  const csvLink = document.getElementById('rec-link');
+  const vidLink = document.getElementById('vid-link');
+
+  if (!recActive) {
+    // ── Start ────────────────────────────────────────────────────────────────
+    csvLink.style.display = 'none';
+    vidLink.style.display = 'none';
+    vidLink.removeAttribute('href');
+    _videoChunks  = [];
+    _mediaRecorder = null;
+
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: {frameRate: 10},
+        audio: false,
+        preferCurrentTab: true,
+      });
+      const mimeType = ['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm']
+        .find(t => MediaRecorder.isTypeSupported(t)) || '';
+      _mediaRecorder = new MediaRecorder(stream, mimeType ? {mimeType} : {});
+      _mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) _videoChunks.push(e.data); };
+      _mediaRecorder.onstop = () => {
+        stream.getTracks().forEach(t => t.stop());
+        if (_videoChunks.length) {
+          const blob = new Blob(_videoChunks, {type: 'video/webm'});
+          vidLink.href     = URL.createObjectURL(blob);
+          vidLink.download = `recording_${Date.now()}.webm`;
+          vidLink.style.display = 'block';
+        }
+      };
+      _mediaRecorder.start(1000);
+    } catch (err) {
+      console.warn('[recorder] screen capture unavailable:', err.message);
+    }
+
+    ctrl('record');
+    recActive = true;
+
+  } else {
+    // ── Stop ─────────────────────────────────────────────────────────────────
+    ctrl('record');
+    recActive = false;
+    if (_mediaRecorder && _mediaRecorder.state !== 'inactive') _mediaRecorder.stop();
+    setTimeout(() => { csvLink.style.display = 'block'; }, 700);
+  }
+}
+
+function downloadCsv() { window.location.href = '/recording'; }
+
+// ── Optimizer status ────────────────────────────────────────────────────────
+function updateOptStatus(status, msg) {
+  const el = document.getElementById('opt-status');
+  if (!status || status === 'idle') { el.style.display = 'none'; return; }
+  const styles = {
+    running: {color:'#F39C12', border:'1px solid #F39C12', bg:'rgba(243,156,18,.1)'},
+    done:    {color:'#2ECC71', border:'1px solid #2ECC71', bg:'rgba(46,204,113,.1)'},
+    error:   {color:'#E74C3C', border:'1px solid #E74C3C', bg:'rgba(231,76,60,.1)'},
+  };
+  const s = styles[status] || styles.running;
+  el.style.cssText = `display:inline-block;cursor:pointer;font-size:.72rem;font-weight:600;letter-spacing:.03em;padding:3px 10px;border-radius:4px;color:${s.color};border:${s.border};background:${s.bg}`;
+  el.textContent = (msg || status) + ' ↗';
+}
+
+function openOptimizerLog() {
+  window.open('/optimizer-log', 'optimizer_log',
+    'width=720,height=500,resizable=yes,scrollbars=yes');
+}
+
+function openMissionLog() {
+  window.open('/mission-log', 'mission_log',
+    'width=760,height=560,resizable=yes,scrollbars=yes');
+}
+
+function handlePublish() {
+  ctrl('publish');
+  const btn = document.getElementById('publish-btn');
+  btn.textContent = '✓ Published';
+  btn.style.background = 'rgba(46,204,113,0.2)';
+  setTimeout(() => {
+    btn.textContent = '⇧ Publish State';
+    btn.style.background = '';
+  }, 1500);
+}
+
+function ctrl(action, value) {
+  const body = {action};
+  if (value !== undefined) body.value = value;
+  fetch('/control', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)}).catch(()=>{});
+}
+
+// ── SSE ────────────────────────────────────────────────────────────────────
+function connect() {
+  const dot = document.getElementById('conn-dot');
+  const txt = document.getElementById('conn-text');
+  dot.className = 'dot dot-wait'; txt.textContent = 'Connecting…';
+  const es = new EventSource('/stream');
+  es.onopen    = () => { dot.className = 'dot dot-live'; txt.textContent = 'Live'; };
+  es.onmessage = ev => { try { const m = JSON.parse(ev.data); if (m.type==='state') applyState(m); } catch(_){} };
+  es.onerror   = () => { dot.className='dot dot-dead'; txt.textContent='Reconnecting…'; es.close(); setTimeout(connect,2500); };
+}
+
+connect();
+</script>
+</body>
+</html>
