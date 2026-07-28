@@ -11,6 +11,9 @@ simulator/RunningData/*
 simulator/recording_*.csv
 sandbox/route_ga_test/output/*
 
+# Local working notes — not repo documentation, kept out of git deliberately
+PROJECT_STATUS.md
+
 # Windows/WSL mount sidecar files
 *Zone.Identifier*
 
