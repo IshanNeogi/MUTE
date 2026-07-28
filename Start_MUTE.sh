@@ -20,7 +20,7 @@
 #     prompts on simulator-triggered runs.
 #
 # Logs for all nodes are written to the ship's Run directory under logs/.
-cd /workspaces/MUTE
+cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 
 VERSION="${1:-v2}"
 

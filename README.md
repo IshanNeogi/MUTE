@@ -17,6 +17,16 @@ default. v1 still exists for comparison but its route optimization stage is off 
 For full configuration reference, the theory behind each subsystem, and how to set a
 voyage up well, see **[RUN_GUIDE.md](RUN_GUIDE.md)**.
 
+## Environment setup
+
+MUTE needs ROS2 Humble, OMPL (built from source), and a long list of Python packages
+(`pymoo`, `pyproj`, `geopandas`, `scikit-learn`, ...) — `.devcontainer/Dockerfile` installs
+all of it. **Open this repo in the devcontainer** (VS Code's "Reopen in Container", or a
+GitHub Codespace) rather than trying to replicate that setup by hand; `build.sh` below
+assumes ROS2 is already installed and sourced. The repo also uses Git LFS for shapefiles and
+RBF model data — make sure `git lfs pull` has actually fetched that content (`git lfs
+ls-files` should show real files, not just pointers) before building.
+
 ## Building
 
 ```bash
