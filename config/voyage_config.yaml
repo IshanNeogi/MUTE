@@ -1,11 +1,13 @@
 # =============================================================================
 # MUTE — Voyage Configuration
 #
-# Ship, route, cost, and optimization parameters for a single voyage. Read by
-# both pipeline versions (v1, v2) and the standalone simulator. Fields tagged
-# [v1 only] / [v2 only] apply to just one pipeline; untagged fields apply to
-# both. Test vs. simulator mode is no longer set here — Start_MUTE.sh decides
-# that from how it's invoked (see its usage comment).
+# Ship, route, cost, and simulator parameters that describe the voyage itself
+# — not how the optimizers search it (see config/optimization_config.yaml for
+# GA-tuning parameters, split by route optimization vs speed optimization).
+# Read by both pipeline versions (v1, v2) and the standalone simulator. Fields
+# tagged [v1 only] / [v2 only] apply to just one pipeline; untagged fields
+# apply to both. Test vs. simulator mode is no longer set here —
+# Start_MUTE.sh decides that from how it's invoked (see its usage comment).
 # =============================================================================
 
 # ── Voyage ───────────────────────────────────────────────────────────────────
@@ -23,102 +25,12 @@ ship:
 
 # ── Route ────────────────────────────────────────────────────────────────────
 route:
-  waypoints_csv: "simulator/baselinePath.csv"   # path relative to the repository root
-
-  # [v2 only] baselinePath.csv is densely sampled for route rendering (hundreds
-  # of rows) — far too many to use directly as GA decision variables. This
-  # downsamples to an evenly-spaced, GA-tractable fixed waypoint count.
-  # First/last point are always kept exactly so ship start/end position is
-  # unaffected.
-  num_waypoints: 30
-
-  # [v2 only] Lateral-offset GA control points (including the 2 fixed
-  # endpoints). Defaults to num_waypoints — every published waypoint is its
-  # own control point, no decoupling. A smaller value falls back to the
-  # decoupled-search behaviour validated in sandbox/route_ga_test (fewer
-  # search variables, spline-interpolated + resampled to num_waypoints);
-  # must be <= num_waypoints.
-  num_control_points: 30
-
-# ── Route optimization [v2 only] ────────────────────────────────────────────
-# GA-based lateral-offset route optimization — searches route.num_control_points
-# lateral offsets along the baseline route (spline-interpolated + resampled to
-# route.num_waypoints) instead of publishing the fixed downsample as-is.
-# Objective is a sequential soft-maximin across mammals: every
-# mammal_switch_interval generations, refocus on whichever mammal has the
-# worst best-ever-found transmission loss, while every other mammal gets a
-# soft penalty if it regresses below its own best-ever value. See
-# v2/src/path_planning/path_planning/py_route_ga.py for the full design
-# rationale (why not a plain mean/sum/max, why lane adherence is a soft
-# penalty not a hard constraint) — validated in sandbox/route_ga_test before
-# being ported here.
-route_optimization:
-  pop_size: 100
-  n_gen: 600
-  mammal_switch_interval: 10        # generations between re-focusing on the worst-off mammal
-  mammal_regression_penalty: 0.1    # soft cost per unit a non-active mammal's TL dips below its best-ever
-  lane_penalty_weight: 0.02         # soft cost per meter a waypoint sits outside the shipping lane
-  offset_margin: 0.85               # safety shrink applied to each control point's scanned corridor bound
-  bbox_buffer_deg: 1.0
-  seed: 42
-  tl_model: "full"                  # "full" (29-band + PCA, production fidelity) or "light" (faster, less accurate)
-
-  # Early stopping: if the best total fitness barely moves (spread <
-  # early_stop_tol) across early_stop_window consecutive
-  # mammal_switch_interval-sized cycles, once past early_stop_min_gen, the
-  # GA stops before n_gen rather than continuing to burn generations.
-  early_stop_window: 5
-  early_stop_tol: 0.01
-  early_stop_min_gen: 50
-
-  # Adaptive mutation/crossover rates (anneal initial -> final linearly over
-  # n_gen) — same schedule speed_optimization already uses. Necessary here:
-  # pymoo's plain default operators let this GA's population collapse to
-  # near-zero diversity well before convergence once num_control_points grew
-  # past a handful of variables (validated in sandbox/route_ga_test).
-  adaptive_mutation_initial: 0.3
-  adaptive_mutation_final: 0.01
-  adaptive_crossover_initial: 0.95
-  adaptive_crossover_final: 0.7
-
-# ── Mammal path generation [v2 only] ────────────────────────────────────────
-# Real, sighting-driven mammal paths (Layer 1 O-U cloud simulation + Layer 2
-# most-probable-path projection — see mammalMotion/generate_mammal_state.py),
-# used both by path_planning (as the route optimizer's noise objective input)
-# and by the mammal launcher (to actually simulate mammal motion during the
-# voyage), so the route is optimized against the same paths mammals actually
-# follow.
-mammal_paths:
-  sighting_yaml: "config/sighting.yaml"   # path relative to the repository root
-  n_samples: 1000        # O-U trajectories simulated per sighting (Layer 1 + Layer 2)
+  waypoints_csv: "config/baselinePath.csv"   # path relative to the repository root
 
 # ── Pilotage cost ────────────────────────────────────────────────────────────
 pilotage:
   time_rate_per_day: 10000.0   # $/day
   distance_rate_per_nm: 50.0   # $/NM
-
-# ── Optimization ─────────────────────────────────────────────────────────────
-optimization:
-  sel_max_weight: 0.95   # blend weight on worst-case mammal SEL vs mean SEL (0 = pure mean, 1 = pure max)
-
-  # [v1 only]
-  schedule_slack_hr: 0.75   # extra time (hours) added to the published ETA, giving the optimizer
-                            # explicit, trackable time-slots to plan speed changes across (used by path_planning)
-  dist_tolerance_nm: 0.5    # allowed |total distance - path length| slack for the GA's distance
-                            # constraint — numerical matching precision only, not a schedule allowance
-
-  # [v2 only] Cost (same units as the noise SEL objective, roughly 100-115 in
-  # practice) charged per hour the voyage runs *later* than the nominal
-  # baseline-speed schedule — arriving early is never penalized. There's no
-  # fixed time budget in v2 (route is fixed, waypoint speeds are free), so this
-  # is what keeps the optimizer from just slowing the whole voyage down
-  # uniformly instead of trading speed for quiet only where it matters:
-  #   0        no time cost at all — the optimizer is free to run arbitrarily late
-  #   ~5-15    mild pressure — an hour of lateness costs about as much as a modest
-  #            noise-cost improvement, so real tradeoffs get made (recommended start)
-  #   ~50-100  heavy pressure — the optimizer will barely tolerate running late,
-  #            closer to always matching the baseline schedule
-  time_penalty_weight: 10.0
 
 # ── Simulator ────────────────────────────────────────────────────────────────
 simulator:

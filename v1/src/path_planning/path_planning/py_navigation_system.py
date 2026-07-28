@@ -56,11 +56,16 @@ class NavigateSystem(Node):
         _vcfg_path = base_directory.parent.parent / 'config' / 'voyage_config.yaml'
         with open(_vcfg_path, 'r') as _f:
             _vcfg = yaml.safe_load(_f)
+        # GA-tuning parameters (speed_optimization.schedule_slack_hr) live in
+        # their own file, separate from voyage_config.yaml's ship/route/voyage terms.
+        _ocfg_path = base_directory.parent.parent / 'config' / 'optimization_config.yaml'
+        with open(_ocfg_path, 'r') as _f:
+            _ocfg = yaml.safe_load(_f)
         self.case_study = base_directory.parent.parent / _vcfg['route']['waypoints_csv']
         # Extra time budget (minutes) added to the published ETA so the speed optimizer
         # can plan explicit, trackable speed changes across it instead of creating an
         # unplanned "coast to destination" tail past the nominal schedule.
-        self.schedule_slack_min = float(_vcfg.get('optimization', {}).get('schedule_slack_hr', 0.0)) * 60.0
+        self.schedule_slack_min = float(_ocfg.get('speed_optimization', {}).get('schedule_slack_hr', 0.0)) * 60.0
         self.export_path = base_directory / 'ship' / 'case_studies' / 'Case_3'
         self.TL_model_path = (base_directory / 'noise_propagation_model'
                               / 'noise_propagation_model' / 'models' / 'RBF' / 'model')

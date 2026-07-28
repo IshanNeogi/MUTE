@@ -1,26 +1,2 @@
-status: voyage_in_progress
-voyage: Basic Testing
-run_id: '330821'
-published_at_sim_min: 450.4
-position:
-  latitude: 48.253793
-  longitude: -123.565207
-  heading_deg: 180.0
-  nearest_waypoint_index: 449
-  waypoints_total: 583
-motion:
-  speed_kn: 11.99
-  distance_traveled_nm: 91.753
-  distance_remaining_nm: 32.817
-  progress_pct: 76.9
-time:
-  elapsed_min: 450.4
-  elapsed_hms: 07:30:22
-  remaining_min: 134.9
-  eta_min: 585.3
-  start_time_pdt: 2026-07-13 09:11:10 PDT
-  current_sim_time: 2026-07-13 16:41:33 PDT
-pilotage:
-  cost_usd: 7715.27
-  time_rate_per_day: 10000.0
-  distance_rate_per_nm: 50.0
+status: voyage_not_started
+ship_state: null

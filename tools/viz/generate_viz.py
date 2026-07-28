@@ -29,7 +29,7 @@ ANIM_STEP = 5           # minutes between animation frames
 
 def _load_pilotage_rates():
     try:
-        vcfg_path = script_dir.parent.parent.parent / 'config' / 'voyage_config.yaml'
+        vcfg_path = script_dir.parent.parent / 'config' / 'voyage_config.yaml'
         with open(vcfg_path) as f:
             vcfg = yaml.safe_load(f)
         p = vcfg.get('pilotage', {})
@@ -80,12 +80,15 @@ def species_label(mammal_key: str) -> str:
 # ---------------------------------------------------------------------------
 
 def find_src_dir():
-    cur = script_dir.parent
-    while cur != cur.parent:
-        if (cur / 'src').exists():
-            return cur / 'src'
-        cur = cur.parent
-    raise FileNotFoundError('src/ directory not found')
+    """RBF/noise_propagation_model imports always resolve against v1's tree —
+    the model files are symlinked identically between v1/src/ and v2/src/, so
+    it doesn't matter which pipeline (v1 or v2) produced the run being
+    visualised (see exec/Start_viz.sh's sourcing comment)."""
+    repo_root = script_dir.parent.parent
+    src_dir = repo_root / 'v1' / 'src'
+    if not src_dir.exists():
+        raise FileNotFoundError(f'{src_dir} not found')
+    return src_dir
 
 
 def safe_val(v, ndigits=6):

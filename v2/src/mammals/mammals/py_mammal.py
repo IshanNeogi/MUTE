@@ -119,8 +119,14 @@ class Mammal(Node):
         self.TL_model = RBFInterpolatorCustom.import_model(self.TL_model_path)
         self.bag_dir = os.path.join(self.bag_dir, topic[1:4] + '_TL')
 
-        # Run directory (received from ship node)
-        self.run_dir = None
+        # Run directory — created by Start_MUTE.sh (tools/make_run_dir.py)
+        # before any node starts.
+        run_dir_env = os.environ.get('MUTE_RUN_DIR')
+        if not run_dir_env:
+            raise RuntimeError(
+                'MUTE_RUN_DIR not set — the run directory must be created by '
+                'Start_MUTE.sh (tools/make_run_dir.py) before this node starts.')
+        self.run_dir = run_dir_env
 
         # Publishers
         self.publisher_ = self.create_publisher(State, topic, 10)
@@ -159,10 +165,6 @@ class Mammal(Node):
         self.subscription_source_spl = self.create_subscription(
             SPL, 'source_noise_spl', self.source_spl_callback, 10)
 
-        # Run directory from ship node (latched)
-        self.run_dir_sub = self.create_subscription(
-            String, '/run_directory', self.run_directory_callback, LATCHED_QOS)
-
         if self.motion == 'csv' and self._csv_times is not None:
             _init_lat = float(np.interp(0.0, self._csv_times, self._csv_lats))
             _init_lon = float(np.interp(0.0, self._csv_times, self._csv_lons))
@@ -194,10 +196,6 @@ class Mammal(Node):
 
     def setup_logger(self):
         self.get_logger().info("Mammal Node is started!")
-
-    def run_directory_callback(self, msg):
-        self.run_dir = msg.data
-        self.get_logger().info(f'Received run directory: {self.run_dir}')
 
     def source_spl_callback(self, msg):
         self.ship_spl = msg

@@ -8,11 +8,19 @@ decoupled from published waypoint count, why lane adherence is a soft
 penalty rather than a hard constraint, why the objective is a sequential
 soft-maximin across mammals rather than a plain mean/sum/max).
 
-The one behavioural difference from the sandbox: route.num_control_points
-defaults to the same value as route.num_waypoints in voyage_config.yaml, so
-by default every published waypoint *is* its own control point (no
-decoupling) — a smaller num_control_points can still be set to fall back to
-the decoupled-search behaviour validated in the sandbox.
+Two behavioural differences from the sandbox:
+- route_optimization.num_control_points defaults to the same value as
+  route_optimization.num_waypoints in optimization_config.yaml, so by default
+  every GA fitness-eval point *is* its own control point (no decoupling) — a
+  smaller num_control_points can still
+  be set to fall back to the decoupled-search behaviour validated in the
+  sandbox.
+- What actually gets published is neither of those counts: after the GA
+  converges, the best individual's fitted offset spline is decoded once more
+  (RouteOffsetProblem.decode_at) at full baseline resolution, so the
+  published route always matches however many points the original baseline
+  CSV has — num_waypoints/num_control_points only govern the GA's internal
+  search and fitness-eval resolution, not the final output.
 """
 from __future__ import annotations
 
@@ -54,15 +62,6 @@ class LocalProjector:
         return np.asarray(lat), np.asarray(lon)
 
 
-def downsample_indices(n_rows: int, n_target: int) -> list:
-    """Evenly-spaced row indices spanning the full route, always keeping the
-    first and last row. Same logic as NavigateSystem._downsample_indices."""
-    if n_target <= 1 or n_rows <= n_target:
-        return list(range(n_rows))
-    step = (n_rows - 1) / (n_target - 1)
-    return sorted({round(i * step) for i in range(n_target)})
-
-
 def cumulative_arc_length_m(lats: np.ndarray, lons: np.ndarray) -> np.ndarray:
     """Cumulative geodesic distance (meters) along a lat/lon polyline, arr[0] == 0."""
     dist = np.zeros(len(lats))
@@ -75,10 +74,14 @@ def cumulative_arc_length_m(lats: np.ndarray, lons: np.ndarray) -> np.ndarray:
 class BaselineCurve:
     """
     Arc-length parameterized baseline route: s in [0, 1] maps to a position
-    and tangent/normal direction in local XY. Built from a finer resampling
-    of the baseline CSV than the published waypoint count, purely so
-    xy_at_s/normal_at_s interpolate smoothly between waypoints instead of
-    linearly connecting only num_waypoints points (see load_baseline_curve).
+    and tangent/normal direction in local XY. Built from the full,
+    un-downsampled baseline CSV (see load_baseline_curve) — querying it is
+    cheap (only done once per problem construction, plus once per control
+    point for corridor scanning, never per-generation), so there's no reason
+    to use anything less than full resolution. This also means baseline.s
+    already holds every original baseline point's own arc-length fraction,
+    which the post-GA dense decode (RouteOffsetProblem.decode_at) uses
+    directly to publish at full resolution.
     """
 
     def __init__(self, lats: np.ndarray, lons: np.ndarray, projector: LocalProjector):
@@ -119,18 +122,16 @@ class BaselineCurve:
         return (np.asarray(s, dtype=float) * self.total_length_m) / max(speed_mps, 1e-3) / 60.0
 
 
-def load_baseline_curve(csv_path: str, n_curve_points: int = 200) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def load_baseline_curve(csv_path: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Re-read the baseline CSV at a finer resolution than route.num_waypoints
-    purely for BaselineCurve's arc-length parameterization — independent of
-    NavigateSystem's own num_waypoints_target downsample. Returns
-    (lats, lons, speeds_kn) at n_curve_points (or fewer if the source has
-    fewer rows).
+    Re-read the baseline CSV at full resolution for BaselineCurve's arc-length
+    parameterization — independent of NavigateSystem's own num_waypoints_target
+    downsample (used only for the GA's coarse control/eval points). Returns
+    (lats, lons, speeds_kn), one row per original baseline point — however
+    many that is; never assume a fixed count.
     """
     raw = np.loadtxt(csv_path, delimiter=",")
-    idx = downsample_indices(len(raw), n_curve_points)
-    rows = raw[idx]
-    return rows[:, 3], rows[:, 2], rows[:, 1]
+    return raw[:, 3], raw[:, 2], raw[:, 1]
 
 
 def local_halfwidths_m(anchor_xy, normal_xy, lane_union, max_search_m=3000.0, step_m=20.0):
@@ -240,6 +241,25 @@ class RouteOffsetProblem(Problem):
     def decode(self, offsets_free: np.ndarray):
         lat, lon, x, y = self._decode_batch(offsets_free[np.newaxis, :])
         return lat[:, 0], lon[:, 0], x[:, 0], y[:, 0]
+
+    def decode_at(self, offsets_free: np.ndarray, output_s: np.ndarray):
+        """Decode a single individual's free offsets at an arbitrary output_s,
+        independent of self.output_s (the coarse resolution actually used for
+        fitness evaluation during the GA). Used exactly once, after the GA
+        converges, to publish the best individual at full baseline resolution
+        (typically self.baseline.s) without paying the per-generation TL-model
+        cost of evaluating fitness at that resolution."""
+        offsets_full = np.zeros(len(self.control_s_full))
+        offsets_full[1:-1] = offsets_free
+        spline = CubicSpline(self.control_s_full, offsets_full)
+        offset_out = spline(output_s)
+
+        out_x, out_y = self.baseline.xy_at_s(output_s)
+        out_nx, out_ny = self.baseline.normal_at_s(output_s)
+        x = out_x + offset_out * out_nx
+        y = out_y + offset_out * out_ny
+        lat, lon = self.projector.to_latlon(x, y)
+        return lat, lon, x, y
 
     def _tl_per_mammal_per_waypoint(self, X: np.ndarray):
         n_pop, n_wp = X.shape[0], len(self.output_s)

@@ -107,6 +107,14 @@ class SpeedOptimizationCallback(Output):
                 self.print_header()
             self.print_text(algorithm.n_gen, min_f, total_time_hr)
 
+            if self.node is not None:
+                # Same "GA running: gen X / Y" format path_planning's route-opti
+                # GA (and v1's speed optimizer) already log — lets Start_MUTE.sh's
+                # progress bar (and simulator/sim.py's optimizer-progress monitor)
+                # parse this GA's progress too, not just route optimization's.
+                self.node.get_logger().info(
+                    f'GA running: gen {algorithm.n_gen} / {self.node.num_gen}')
+
             columns = [f"Variable_{i+1}" for i in range(population_data.shape[1])]
             df_population = pd.DataFrame(population_data, columns=columns)
             output_file = f"{self.export_path}/optimal_population_{algorithm.n_gen + self.initial_gen}.csv"

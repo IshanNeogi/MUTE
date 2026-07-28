@@ -2,23 +2,13 @@ import os
 import signal
 import numpy as np
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy, HistoryPolicy
 from custom_interfaces.msg import State, ShipInfo, SPL
-from std_msgs.msg import String
 from rosgraph_msgs.msg import Clock
 import rclpy
 import pandas as pd
 from pathlib import Path
 
 from models.jomopans_echo.model import jomopans_model
-
-LATCHED_QOS = QoSProfile(
-    depth=1,
-    durability=DurabilityPolicy.TRANSIENT_LOCAL,
-    reliability=ReliabilityPolicy.RELIABLE,
-    history=HistoryPolicy.KEEP_LAST
-)
-
 
 class SourceModel(Node):
     def __init__(self, model_type):
@@ -34,7 +24,14 @@ class SourceModel(Node):
         self.source_noise_level = np.empty(0)
         self.source_noise_freq = np.empty(0)
 
-        self.run_dir = None
+        # Run directory — created by Start_MUTE.sh (tools/make_run_dir.py)
+        # before any node starts.
+        run_dir_env = os.environ.get('MUTE_RUN_DIR')
+        if not run_dir_env:
+            raise RuntimeError(
+                'MUTE_RUN_DIR not set — the run directory must be created by '
+                'Start_MUTE.sh (tools/make_run_dir.py) before this node starts.')
+        self.run_dir = run_dir_env
         self.simulation_time = 0
         self.last_logged_time = -1
         self.spl_log = []
@@ -45,9 +42,6 @@ class SourceModel(Node):
         self.ship_info_subscription = self.create_subscription(
             ShipInfo, 'ship_info', self.ship_info_callback, 10)
 
-        self.run_dir_sub = self.create_subscription(
-            String, '/run_directory', self.run_directory_callback, LATCHED_QOS)
-
         self.clock_sub = self.create_subscription(
             Clock, '/clock', self.clock_callback, 10)
 
@@ -56,9 +50,6 @@ class SourceModel(Node):
 
     def setup_logger(self):
         self.get_logger().info("SourceModel Node is started!")
-
-    def run_directory_callback(self, msg):
-        self.run_dir = msg.data
 
     def clock_callback(self, msg):
         self.simulation_time = msg.clock.sec

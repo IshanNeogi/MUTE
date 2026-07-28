@@ -1,9 +1,10 @@
+import os
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy, HistoryPolicy
 from custom_interfaces.msg import State, HelperPosition, HeadingAngle, Path
 from custom_interfaces.srv import PolygonService, BoundsService, StateService
-from std_msgs.msg import String, Bool
+from std_msgs.msg import Bool
 from pyproj import Geod
 import geopandas as gpd
 import numpy as np
@@ -53,8 +54,8 @@ LATCHED_QOS = QoSProfile(
 class NavigateSystem(Node):
     """
     v2 — GA-based lateral-offset route optimization (see py_route_ga.py),
-    searching route.num_control_points lateral offsets along the fixed
-    baseline route against real sighting-driven mammal paths
+    searching optimization_config.yaml's route_optimization.num_control_points
+    lateral offsets along the fixed baseline route against real sighting-driven mammal paths
     (py_mammal_paths.py); speed is optimized separately by v2's speed
     optimizer. Compare with v1/src/path_planning's py_navigation_system.py
     (v1), which runs OMPL route optimization instead and publishes a
@@ -71,8 +72,14 @@ class NavigateSystem(Node):
         with open(_vcfg_path, 'r') as _f:
             _vcfg = yaml.safe_load(_f)
         self._vcfg = _vcfg
+        # GA-tuning parameters (route_optimization, mammal_paths) live in their
+        # own file, separate from voyage_config.yaml's ship/route/voyage terms.
+        _ocfg_path = self.repo_root / 'config' / 'optimization_config.yaml'
+        with open(_ocfg_path, 'r') as _f:
+            _ocfg = yaml.safe_load(_f)
+        self._ocfg = _ocfg
         self.case_study = self.repo_root / _vcfg['route']['waypoints_csv']
-        self.num_waypoints_target = int(_vcfg['route'].get('num_waypoints', 30))
+        self.num_waypoints_target = int(_ocfg.get('route_optimization', {}).get('num_waypoints', 30))
 
         self.ship_start_state = State()
         self.ship_end_state = State()
@@ -81,10 +88,17 @@ class NavigateSystem(Node):
         self.shoreline_polygons = []
         self.shiplane_polygons = []
 
-        self.bb_buffer = float(_vcfg.get('route_optimization', {}).get('bbox_buffer_deg', 1.0))
+        self.bb_buffer = float(_ocfg.get('route_optimization', {}).get('bbox_buffer_deg', 1.0))
         self.bb_max_lat = self.bb_min_lat = self.bb_max_long = self.bb_min_long = 0.0
 
-        self.run_dir = None
+        # Run directory — created by Start_MUTE.sh (tools/make_run_dir.py)
+        # before any node starts.
+        run_dir_env = os.environ.get('MUTE_RUN_DIR')
+        if not run_dir_env:
+            raise RuntimeError(
+                'MUTE_RUN_DIR not set — the run directory must be created by '
+                'Start_MUTE.sh (tools/make_run_dir.py) before this node starts.')
+        self.run_dir = Path2(run_dir_env)
         self.waypoints_saved = False
         self._voyage_data = None  # downsampled rows actually used as GA waypoints
 
@@ -120,10 +134,6 @@ class NavigateSystem(Node):
 
         self.check_ship_states_in_lane()
 
-        # Run directory from ship node (latched — ship publishes this at startup)
-        self.run_dir_sub = self.create_subscription(
-            String, '/run_directory', self.run_directory_callback, LATCHED_QOS)
-
         # GA-optimize the route against real sighting-driven mammal paths
         # before publishing — replaces the old "publish the fixed downsample
         # immediately" behaviour. This blocks node startup (same synchronous
@@ -134,7 +144,7 @@ class NavigateSystem(Node):
         self.run_route_optimization()
 
         self.ship_optimized_waypoints_publisher.publish(self.ship_optimized_waypoints)
-        self.try_save_and_signal()
+        self.save_waypoints_and_signal()
 
     def setup_logger(self):
         self.get_logger().info(
@@ -160,19 +170,8 @@ class NavigateSystem(Node):
         return response
 
     # ------------------------------------------------------------------
-    # Run directory / ready handshake
+    # Ready handshake
     # ------------------------------------------------------------------
-
-    def run_directory_callback(self, msg):
-        self.run_dir = Path2(msg.data)
-        self.get_logger().info(f'Received run directory: {self.run_dir}')
-        self.try_save_and_signal()
-
-    def try_save_and_signal(self):
-        if self.run_dir is None or self.waypoints_saved:
-            return
-        if len(self.ship_optimized_waypoints.waypoints) > 0:
-            self.save_waypoints_and_signal()
 
     def save_waypoints_and_signal(self):
         if self.waypoints_saved:
@@ -283,8 +282,8 @@ class NavigateSystem(Node):
         py_route_ga.py for the algorithm and sandbox/route_ga_test for the
         design history/validation behind it.
         """
-        opt_cfg = self._vcfg.get('route_optimization', {})
-        mp_cfg = self._vcfg.get('mammal_paths', {})
+        opt_cfg = self._ocfg.get('route_optimization', {})
+        mp_cfg = self._ocfg.get('mammal_paths', {})
         log = self.get_logger()
 
         nominal_speed_mps = max(float(self._voyage_data[1].mean()) * 0.514444, 0.001)
@@ -293,9 +292,12 @@ class NavigateSystem(Node):
             ref_lat=self.ship_start_state.position.latitude,
             ref_lon=self.ship_start_state.position.longitude,
         )
-        # Re-read the baseline CSV at a finer resolution than num_waypoints —
-        # purely for a smooth arc-length curve to interpolate positions from,
-        # independent of self._voyage_data's coarser published-waypoint count.
+        # Re-read the baseline CSV at full resolution — independent of
+        # self._voyage_data's coarser num_waypoints_target downsample (used
+        # only for the GA's own control/eval points below). baseline.s ends
+        # up holding every original baseline point's arc-length fraction,
+        # which the dense decode after the GA converges uses directly to
+        # publish at full resolution instead of num_waypoints_target.
         curve_lats, curve_lons, _ = load_baseline_curve(str(self.case_study))
         baseline = BaselineCurve(curve_lats, curve_lons, projector)
         log.info(f'Route optimization: baseline length {baseline.total_length_m / 1852.0:.1f} NM, '
@@ -305,7 +307,7 @@ class NavigateSystem(Node):
         lane_union_xy = project_geom_to_xy(lane_union, projector)
 
         # --- Control points + per-point corridor half-widths --------------------
-        num_control_points = int(self._vcfg['route'].get('num_control_points', self.num_waypoints_target))
+        num_control_points = int(opt_cfg.get('num_control_points', self.num_waypoints_target))
         control_s_full = np.linspace(0.0, 1.0, num_control_points)
         control_s_free = control_s_full[1:-1]
 
@@ -447,11 +449,19 @@ class NavigateSystem(Node):
         for name, base_tl, opt_tl in zip(mammal_names, base_mammal_tl, best_mammal_tl):
             log.info(f'  {name}: {base_tl:.2f} -> {opt_tl:.2f}  (delta {opt_tl - base_tl:+.2f})')
 
-        best_lat, best_lon, _, _ = problem.decode(best_x)
+        # Publish at full baseline resolution (baseline.s — every original
+        # baseline point's own arc-length fraction), not num_waypoints_target
+        # (output_s, used only for GA fitness eval above). Same fitted offset
+        # spline, just evaluated more densely — a one-time cost, not paid
+        # per-generation.
+        dense_lat, dense_lon, _, _ = problem.decode_at(best_x, baseline.s)
         self.ship_optimized_waypoints.waypoints = [
             HelperPosition(latitude=float(lat), longitude=float(lon), depth=0.0)
-            for lat, lon in zip(best_lat, best_lon)
+            for lat, lon in zip(dense_lat, dense_lon)
         ]
+        log.info(f'Published {len(dense_lat)} full-resolution waypoints '
+                 f'(GA searched {len(control_s_free)} free control points, '
+                 f'evaluated fitness at {self.num_waypoints_target}).')
 
     # ------------------------------------------------------------------
     # Polygon service helper

@@ -138,7 +138,7 @@ fi
 # ---- Run generator ----
 echo ""
 echo "Generating visualisation ..."
-python3 "$SCRIPT_DIR/v1/src/viz/generate_viz.py" "$RUN_DIR" "$OUT_HTML"
+python3 "$SCRIPT_DIR/tools/viz/generate_viz.py" "$RUN_DIR" "$OUT_HTML"
 
 echo ""
 echo -e "${GREEN}Done!${NC} Open the following file in your browser:"

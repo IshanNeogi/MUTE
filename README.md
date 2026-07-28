@@ -1,16 +1,18 @@
 # MUTE
 
 MUTE simulates a commercial ship transiting Southern Resident Killer Whale (SRKW) habitat
-in the Salish Sea, and optimizes the ship's speed (and, eventually, route) to reduce its
-underwater noise exposure to nearby mammals while accounting for the pilotage cost of the
-voyage.
+in the Salish Sea, and optimizes the ship's route and speed to reduce its underwater noise
+exposure to nearby mammals while accounting for the pilotage cost of the voyage.
 
-There are two independent pipeline versions, `v1/` and `v2/`, differing in their
-speed-optimization framework — v1 optimizes against a fixed schedule (**ETA-bound**), v2
-optimizes per waypoint with schedule as an output (**waypoint-bound**). v2 is the newer of
-the two and has proven more reliable. **Route optimization is not currently working
-reliably in either version** (a known issue being actively fixed) — right now, speed
-optimization is what's actually demonstrated.
+There are two independent pipeline versions, `v1/` and `v2/`:
+
+| | v1 | v2 |
+|---|---|---|
+| **Route optimization** | OMPL (`ABIT*`) — disabled by default, known running issues | GA-based lateral-offset search (`pymoo`) — working, actively developed |
+| **Speed optimization** | ETA-bound — one value per fixed *time* interval, against a fixed schedule | Waypoint-bound — one value per *waypoint*, acceleration-limited, schedule as an output |
+
+**v2 is the reliable, actively-developed pipeline** — it's what `Start_MUTE.sh` runs by
+default. v1 still exists for comparison but its route optimization stage is off by default.
 
 For full configuration reference, the theory behind each subsystem, and how to set a
 voyage up well, see **[RUN_GUIDE.md](RUN_GUIDE.md)**.
@@ -26,13 +28,26 @@ Builds both `v1/` and `v2/` as independent colcon workspaces (`bash build.sh v1`
 ## Running
 
 ```bash
-bash Start_MUTE.sh v2
+bash Start_MUTE.sh
 ```
-This runs a complete one-button voyage: environment, path planning, mammal sighting
-forecasts, noise source, ship, and speed optimization, all started and torn down
-automatically. Use `v2` for now — it's the more reliable pipeline. Before running, take a
-look at `config/voyage_config.yaml` and `config/sighting.yaml` — see
-[RUN_GUIDE.md](RUN_GUIDE.md) for what each field does and how to set them well.
+This runs a complete one-button voyage — environment, route optimization, mammal sighting
+forecasts, noise source, ship, and speed optimization — all started and torn down
+automatically, with live progress bars for each optimization stage. Runs v2 by default;
+pass `v1` explicitly (`bash Start_MUTE.sh v1`) for the legacy pipeline instead. Before
+running, take a look at `config/voyage_config.yaml`, `config/optimization_config.yaml`, and
+`config/sighting.yaml` — see [RUN_GUIDE.md](RUN_GUIDE.md) for what each field does and how
+to set them well.
+
+### Or: the interactive browser simulator
+
+```bash
+bash Start_sim.sh
+```
+Opens a live, no-ROS browser visualisation (`http://localhost:8765`) of a voyage: the ship
+starts out following the baseline route/speed, and automatically transitions onto the
+optimizer's output once a triggered optimization cycle completes — re-adopting again on
+every subsequent cycle. See [RUN_GUIDE.md](RUN_GUIDE.md) for how it decides when to
+re-optimize and what each panel shows.
 
 ## Checking the result
 
@@ -50,10 +65,8 @@ time-series charts, and a pilotage cost panel, all synced to a shared time slide
 ### Short-term
 - Fix v1's OMPL route optimization — currently has known running issues and is disabled
   by default in `Start_MUTE.sh`.
-- Build v2's route optimization from scratch — planned to use a `pymoo`-based GA (like
-  its speed optimizer) rather than OMPL, so both optimization stages share one framework.
-- Fix the standalone browser simulator (`simulator/sim.py`) — currently has known bugs
-  and isn't part of the documented workflow yet.
+- Bring v1 up to the same standard as v2 where practical (config, output layout), rather
+  than maintaining two increasingly divergent pipelines.
 
 ### Long-term
 - Multi-species support — the mammal-sighting pipeline is currently calibrated
@@ -71,6 +84,7 @@ time-series charts, and a pilotage cost panel, all synced to a shared time slide
 
 ## Authors
 - Akash Venkateshwaran — akash.venkateshwaran@gmail.com — [@akash-venkateshwaran](https://github.com/akash-venkateshwaran)
+- Ishan Neogi — ishanneogi2000@gmail.com
 
 ## License
 This project is licensed under the Apache License 2.0 — see the [LICENSE](LICENSE) file for details.

@@ -9,7 +9,7 @@ linearly from a high initial rate (exploration) to a low final rate
 
 Necessary here for the same reason it was necessary there: pymoo's plain,
 non-annealed default operators let a population of this dimensionality
-(route.num_control_points free lateral-offset variables) collapse to
+(route_optimization.num_control_points free lateral-offset variables) collapse to
 near-zero diversity within roughly the first 20% of a run, well before
 convergence — validated against this exact GA in sandbox/route_ga_test.
 """

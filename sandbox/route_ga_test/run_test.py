@@ -1,7 +1,7 @@
 """
 Isolated GA route-optimization test, fully outside the v1/v2 ROS pipelines.
 
-Reads the real baseline case (simulator/baselinePath.csv), generates real
+Reads the real baseline case (config/baselinePath.csv), generates real
 mammal paths via v2's actual sighting-driven pipeline (mammalMotion/
 generate_mammal_state.py: Layer 1 O-U cloud simulation + Layer 2
 most-probable-path projection, from sighting.yaml in this directory), and
@@ -54,7 +54,7 @@ MAMMAL_PATHS_DIR = Path(__file__).resolve().parent / "mammal_paths"
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--baseline-csv", default=str(REPO_ROOT / "simulator" / "baselinePath.csv"))
+    p.add_argument("--baseline-csv", default=str(REPO_ROOT / "config" / "baselinePath.csv"))
     p.add_argument("--sighting-yaml", default=str(Path(__file__).resolve().parent / "sighting.yaml"),
                     help="sighting config used to generate real Layer 1 + Layer 2 mammal paths "
                          "(local copy of config/sighting.yaml)")

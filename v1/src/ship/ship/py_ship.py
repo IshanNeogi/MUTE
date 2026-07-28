@@ -51,8 +51,6 @@ LATCHED_QOS = QoSProfile(
     history=HistoryPolicy.KEEP_LAST
 )
 
-PILOTAGE_TIME_RATE = 10000.0   # $/day
-PILOTAGE_DIST_RATE = 50.0      # $/NM
 COST_LOG_INTERVAL  = 10        # log running cost every N simulated minutes
 
 
@@ -114,6 +112,8 @@ class Ship(Node):
         self.waypoint_proximity = 100
         self.ship_type = None
         self.ship_length = None
+        self.pilotage_time_rate = None   # $/day — read from voyage_config.yaml's pilotage section
+        self.pilotage_dist_rate = None   # $/NM
         self.update_ready = False
         self.total_distance_NM = 0.0
         self.last_cost_log_min = -1
@@ -213,9 +213,14 @@ class Ship(Node):
             self.ship_length = float(ship.get('length_ft', 0.0))
             self.min_v       = float(ship.get('min_speed_kn', 0.0))
             self.max_v       = float(ship.get('max_speed_kn', 0.0))
+            pilotage = cfg.get('pilotage', {})
+            self.pilotage_time_rate = float(pilotage.get('time_rate_per_day', 10000.0))
+            self.pilotage_dist_rate = float(pilotage.get('distance_rate_per_nm', 50.0))
             self.get_logger().info(
                 f"Ship Info: Type={self.ship_type}, Length={self.ship_length} ft, "
-                f"Speed=[{self.min_v}, {self.max_v}] kn  (from voyage_config.yaml)")
+                f"Speed=[{self.min_v}, {self.max_v}] kn, "
+                f"Pilotage rate=${self.pilotage_time_rate}/day + ${self.pilotage_dist_rate}/NM "
+                f"(from voyage_config.yaml)")
         except FileNotFoundError:
             self.get_logger().error(f"voyage_config.yaml not found at {self.voyage_config_path}")
         except (ValueError, KeyError, yaml.YAMLError) as e:
@@ -348,8 +353,8 @@ class Ship(Node):
                                 self.current_state.position.depth, new_heading, new_speed)
 
                             elapsed_days = self.simulation_time / (60.0 * 24.0)
-                            final_cost = (PILOTAGE_DIST_RATE * self.total_distance_NM
-                                          + PILOTAGE_TIME_RATE * elapsed_days)
+                            final_cost = (self.pilotage_dist_rate * self.total_distance_NM
+                                          + self.pilotage_time_rate * elapsed_days)
                             self.get_logger().info(
                                 f"Reached destination in {self.simulation_time:.2f} minutes.")
                             self.get_logger().info(
@@ -365,11 +370,11 @@ class Ship(Node):
                                 file.write(f"Distance: {self.total_distance_NM:.2f} NM\n")
                                 file.write(f"Pilotage cost: ${final_cost:.2f}\n")
                                 file.write(
-                                    f"  Time component: ${PILOTAGE_TIME_RATE * elapsed_days:.2f} "
-                                    f"({elapsed_days:.4f} days @ ${PILOTAGE_TIME_RATE}/day)\n")
+                                    f"  Time component: ${self.pilotage_time_rate * elapsed_days:.2f} "
+                                    f"({elapsed_days:.4f} days @ ${self.pilotage_time_rate}/day)\n")
                                 file.write(
-                                    f"  Distance component: ${PILOTAGE_DIST_RATE * self.total_distance_NM:.2f} "
-                                    f"({self.total_distance_NM:.2f} NM @ ${PILOTAGE_DIST_RATE}/NM)\n")
+                                    f"  Distance component: ${self.pilotage_dist_rate * self.total_distance_NM:.2f} "
+                                    f"({self.total_distance_NM:.2f} NM @ ${self.pilotage_dist_rate}/NM)\n")
                         else:
                             # Advance clock toward ETA so downstream nodes exit cleanly
                             if self.simulation_time < self.ETA:
@@ -440,8 +445,8 @@ class Ship(Node):
                     and current_min != self.last_cost_log_min):
                 self.last_cost_log_min = current_min
                 elapsed_days = self.simulation_time / (60.0 * 24.0)
-                running_cost = (PILOTAGE_DIST_RATE * self.total_distance_NM
-                                + PILOTAGE_TIME_RATE * elapsed_days)
+                running_cost = (self.pilotage_dist_rate * self.total_distance_NM
+                                + self.pilotage_time_rate * elapsed_days)
                 self.get_logger().info(
                     f"[Pilotage] t={self.simulation_time:.0f} min | "
                     f"Dist: {self.total_distance_NM:.2f} NM | "

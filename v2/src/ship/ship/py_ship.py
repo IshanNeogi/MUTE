@@ -4,7 +4,7 @@ from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy, HistoryPo
 from custom_interfaces.msg import State, HelperPosition, HeadingAngle, Path, ShipInfo, Speed
 from custom_interfaces.srv import StateService
 from rosgraph_msgs.msg import Clock
-from std_msgs.msg import String, Bool
+from std_msgs.msg import Bool
 
 from pyproj import Geod
 import math
@@ -14,7 +14,6 @@ import yaml
 import os
 import subprocess
 import re
-import zlib
 from datetime import datetime
 
 from pathlib import Path as Path2
@@ -32,13 +31,6 @@ src_dir = find_src_dir(Path2(__file__))
 
 PIPELINE_VERSION = 'v2'
 
-
-def compute_run_id(version: str, source: str, timestamp: str) -> str:
-    """Deterministic 6-digit run ID — a pure function of version/source/timestamp,
-    so no cross-process coordination is needed to reproduce a given run's ID."""
-    digest = zlib.crc32(f'{version}_{source}_{timestamp}'.encode())
-    return f'{digest % 1_000_000:06d}'
-
 GEODESIC = Geod(ellps="WGS84")
 
 LATCHED_QOS = QoSProfile(
@@ -48,8 +40,6 @@ LATCHED_QOS = QoSProfile(
     history=HistoryPolicy.KEEP_LAST
 )
 
-PILOTAGE_TIME_RATE = 10000.0   # $/day
-PILOTAGE_DIST_RATE = 50.0      # $/NM
 COST_LOG_INTERVAL  = 10        # log running cost every N simulated minutes
 
 
@@ -73,14 +63,17 @@ class Ship(Node):
         self.case_study = str(src_dir / 'ship' / 'case_studies' / 'Case_3')
         self.voyage_config_path = src_dir.parent.parent / 'config' / 'voyage_config.yaml'
 
-        # --- Create run directory ---
+        # --- Run directory — created by Start_MUTE.sh (tools/make_run_dir.py)
+        # before any node starts; just confirm it's there and use it. ---
         self.source = self.read_export_type()
-        timestamp = datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
-        self.run_id = compute_run_id(PIPELINE_VERSION, self.source, timestamp)
-        runs_base = src_dir.parent.parent / 'Runs'
-        runs_base.mkdir(exist_ok=True)
-        self.run_dir = runs_base / f'Run_{PIPELINE_VERSION}_{self.source}_{timestamp}_{self.run_id}'
+        run_dir_env = os.environ.get('MUTE_RUN_DIR')
+        if not run_dir_env:
+            raise RuntimeError(
+                'MUTE_RUN_DIR not set — the run directory must be created by '
+                'Start_MUTE.sh (tools/make_run_dir.py) before the ship node starts.')
+        self.run_dir = Path2(run_dir_env)
         self.run_dir.mkdir(exist_ok=True)
+        self.run_id = self.run_dir.name.rsplit('_', 1)[-1]
         self.bag_file_path = str(self.run_dir / 'ship_data')
         self.get_logger().info(f'Run directory: {self.run_dir}')
 
@@ -88,12 +81,6 @@ class Ship(Node):
         self.clock_publisher = self.create_publisher(Clock, '/clock', 10)
         self.publisher = self.create_publisher(State, 'ship_state', 10)
         self.publisher_info = self.create_publisher(ShipInfo, 'ship_info', 10)
-        self.run_dir_publisher = self.create_publisher(String, '/run_directory', LATCHED_QOS)
-
-        # Publish run directory immediately (latched — late subscribers will still receive it)
-        run_dir_msg = String()
-        run_dir_msg.data = str(self.run_dir)
-        self.run_dir_publisher.publish(run_dir_msg)
 
         # --- Subscribers ---
         self.subscription_ship_optimized_waypoints = self.create_subscription(
@@ -123,6 +110,8 @@ class Ship(Node):
         self.ship_type = None
         self.ship_length = None
         self.acc_limit = None
+        self.pilotage_time_rate = None   # $/day — read from voyage_config.yaml's pilotage section
+        self.pilotage_dist_rate = None   # $/NM
         self.update_ready = False
         self.total_distance_NM = 0.0
         self.last_cost_log_min = -1
@@ -224,9 +213,13 @@ class Ship(Node):
             self.min_v       = float(ship.get('min_speed_kn', 0.0))
             self.max_v       = float(ship.get('max_speed_kn', 0.0))
             self.acc_limit   = float(ship.get('acceleration_limit_kn_per_hr', 1.5))
+            pilotage = cfg.get('pilotage', {})
+            self.pilotage_time_rate = float(pilotage.get('time_rate_per_day', 10000.0))
+            self.pilotage_dist_rate = float(pilotage.get('distance_rate_per_nm', 50.0))
             self.get_logger().info(
                 f"Ship Info: Type={self.ship_type}, Length={self.ship_length} ft, "
-                f"Speed=[{self.min_v}, {self.max_v}] kn, Acc limit={self.acc_limit} kn/hr "
+                f"Speed=[{self.min_v}, {self.max_v}] kn, Acc limit={self.acc_limit} kn/hr, "
+                f"Pilotage rate=${self.pilotage_time_rate}/day + ${self.pilotage_dist_rate}/NM "
                 f"(from voyage_config.yaml)")
         except FileNotFoundError:
             self.get_logger().error(f"voyage_config.yaml not found at {self.voyage_config_path}")
@@ -386,8 +379,8 @@ class Ship(Node):
                                 self.current_state.position.depth, new_heading, new_speed)
 
                             elapsed_days = self.simulation_time / (60.0 * 24.0)
-                            final_cost = (PILOTAGE_DIST_RATE * self.total_distance_NM
-                                          + PILOTAGE_TIME_RATE * elapsed_days)
+                            final_cost = (self.pilotage_dist_rate * self.total_distance_NM
+                                          + self.pilotage_time_rate * elapsed_days)
                             self.get_logger().info(
                                 f"Reached destination in {self.simulation_time:.2f} minutes.")
                             self.get_logger().info(
@@ -402,11 +395,11 @@ class Ship(Node):
                                 file.write(f"Distance: {self.total_distance_NM:.2f} NM\n")
                                 file.write(f"Pilotage cost: ${final_cost:.2f}\n")
                                 file.write(
-                                    f"  Time component: ${PILOTAGE_TIME_RATE * elapsed_days:.2f} "
-                                    f"({elapsed_days:.4f} days @ ${PILOTAGE_TIME_RATE}/day)\n")
+                                    f"  Time component: ${self.pilotage_time_rate * elapsed_days:.2f} "
+                                    f"({elapsed_days:.4f} days @ ${self.pilotage_time_rate}/day)\n")
                                 file.write(
-                                    f"  Distance component: ${PILOTAGE_DIST_RATE * self.total_distance_NM:.2f} "
-                                    f"({self.total_distance_NM:.2f} NM @ ${PILOTAGE_DIST_RATE}/NM)\n")
+                                    f"  Distance component: ${self.pilotage_dist_rate * self.total_distance_NM:.2f} "
+                                    f"({self.total_distance_NM:.2f} NM @ ${self.pilotage_dist_rate}/NM)\n")
                         else:
                             # Keep the clock advancing after arrival so downstream nodes
                             # (which watch /clock, not a fixed ETA) can settle and exit.
@@ -477,13 +470,21 @@ class Ship(Node):
                     and current_min != self.last_cost_log_min):
                 self.last_cost_log_min = current_min
                 elapsed_days = self.simulation_time / (60.0 * 24.0)
-                running_cost = (PILOTAGE_DIST_RATE * self.total_distance_NM
-                                + PILOTAGE_TIME_RATE * elapsed_days)
+                running_cost = (self.pilotage_dist_rate * self.total_distance_NM
+                                + self.pilotage_time_rate * elapsed_days)
                 self.get_logger().info(
                     f"[Pilotage] t={self.simulation_time:.0f} min | "
                     f"Dist: {self.total_distance_NM:.2f} NM | "
                     f"Speed: {self.current_speed_actual_kn:.2f} kn | "
                     f"Cost: ${running_cost:.2f}"
+                )
+                # No total voyage time/distance is known upfront (see class
+                # docstring), but the fixed waypoint count is — waypoint index
+                # is the one progress fraction available before arrival.
+                # Start_MUTE.sh's progress bar parses this line.
+                self.get_logger().info(
+                    f"Ship progress: waypoint {self.current_waypoint_index} / "
+                    f"{len(self.optimized_waypoints) - 1}"
                 )
 
 

@@ -257,6 +257,11 @@ class SpeedOptimizer(Node):
             voyage_config_path = src_dir.parent.parent / 'config' / 'voyage_config.yaml'
             with open(voyage_config_path, 'r') as f:
                 vcfg = yaml.safe_load(f)
+            # GA-tuning parameters (speed_optimization.*) live in their own
+            # file, separate from voyage_config.yaml's ship/route/voyage terms.
+            opt_config_path = src_dir.parent.parent / 'config' / 'optimization_config.yaml'
+            with open(opt_config_path, 'r') as f:
+                ocfg = yaml.safe_load(f)
 
             csv_file_path = src_dir.parent.parent / vcfg['route']['waypoints_csv']
             ship = vcfg['ship']
@@ -265,8 +270,8 @@ class SpeedOptimizer(Node):
             self.min_v       = float(ship.get('min_speed_kn', 0.0))
             self.max_v       = float(ship.get('max_speed_kn', 0.0))
             self.acc_limit   = float(ship.get('acceleration_limit_kn_per_hr', 1.5))
-            self.sel_max_weight = float(vcfg.get('optimization', {}).get('sel_max_weight', 0.75))
-            self.dist_tolerance_nm = float(vcfg.get('optimization', {}).get('dist_tolerance_nm', 0.1))
+            self.sel_max_weight = float(ocfg.get('speed_optimization', {}).get('sel_max_weight', 0.75))
+            self.dist_tolerance_nm = float(ocfg.get('speed_optimization', {}).get('dist_tolerance_nm', 0.1))
             self.export_type = os.environ.get('MUTE_SOURCE', 'test').strip() or 'test'
             self.get_logger().info(
                 f"Ship: Type={self.ship_type}, Length={self.ship_length} ft, "

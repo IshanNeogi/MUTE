@@ -64,7 +64,6 @@ if PIPELINE_VERSION not in ('v1', 'v2'):
     print(f"Warning: unknown simulator.pipeline_version '{PIPELINE_VERSION}' — defaulting to v1")
     PIPELINE_VERSION = 'v1'
 LAUNCHER_SCRIPT = WORKSPACE / 'Start_MUTE.sh'
-TMPLOG_DIR = Path(f'/tmp/mute_{PIPELINE_VERSION}_launch_logs')
 
 
 def compute_run_id(version: str, source: str, timestamp: str) -> str:
@@ -121,6 +120,7 @@ class Route:
         self.ship_length = float(ship.get('length_ft',     0))
         self.min_v       = float(ship.get('min_speed_kn', 8.0))
         self.max_v       = float(ship.get('max_speed_kn', 14.5))
+        self.acc_limit   = float(ship.get('acceleration_limit_kn_per_hr', 1.5))
 
         raw: list[tuple[float, float, float]] = []
         with open(CSV_PATH) as f:
@@ -161,37 +161,6 @@ class Route:
         print(f'Route  {len(self._pts)} waypoints  '
               f'ETA {self.total_time:.0f} min  '
               f'{self.total_dist_nm:.1f} NM')
-
-    def nearest_waypoint_index(self, t: float) -> int:
-        """Return the index of the most recently passed waypoint at sim minute t."""
-        pts = self._pts
-        lo, hi = 0, len(pts) - 1
-        while lo < hi - 1:
-            mid = (lo + hi) >> 1
-            if pts[mid]['time_min'] <= t:
-                lo = mid
-            else:
-                hi = mid
-        return lo
-
-    def at(self, t: float) -> dict:
-        t   = max(0.0, min(t, self.total_time))
-        pts = self._pts
-        lo, hi = 0, len(pts) - 1
-        while lo < hi - 1:
-            mid = (lo + hi) >> 1
-            if pts[mid]['time_min'] <= t:
-                lo = mid
-            else:
-                hi = mid
-        a, b = pts[lo], pts[hi]
-        dt   = b['time_min'] - a['time_min']
-        frac = (t - a['time_min']) / dt if dt > 1e-9 else 0.0
-        seg_m    = (b['cum_dist_nm'] - a['cum_dist_nm']) * 1_852.0
-        lon, lat = _fwd(a['lon'], a['lat'], a['heading'], frac * seg_m)
-        cum_dist_nm = a['cum_dist_nm'] + frac * (b['cum_dist_nm'] - a['cum_dist_nm'])
-        return dict(lat=lat, lon=lon, speed_kn=a['speed_kn'],
-                    heading=a['heading'], cum_dist_nm=cum_dist_nm, wp_idx=lo)
 
     def to_json(self) -> dict:
         return dict(
@@ -375,8 +344,31 @@ class Simulation:
         self._opt_speeds_mtime  = None   # mtime of loaded optimized_speeds.csv
         self._opt_path          = None   # list[{'lat','lon'}], GA-optimized route, or None
         self._opt_path_mtime    = None   # mtime of loaded optimized_path.csv
+        self._adopted_path_mtime   = None  # mtime pair last actually adopted by the ship
+        self._adopted_speeds_mtime = None  # (vs. just loaded for overlay/display)
         self._session_start     = time.time()  # reject opt files older than this session
         self._remaining_time_lut: list[float] | None = None  # min remaining from wp[i]
+
+        # --- Dead-reckoning navigation state ---------------------------------
+        # The ship steers waypoint-to-waypoint (acceleration-limited speed ramp
+        # + heading-to-target), mirroring v2/src/ship/ship/py_ship.py's model,
+        # rather than being a pure function of elapsed sim time. It starts on
+        # the baseline route/speeds and hot-swaps onto the optimizer's output
+        # (see _maybe_adopt_optimized) once simulator/source/ has a matching
+        # optimized_path.csv + optimized_speeds.csv pair from the same run.
+        self.acc_limit = route.acc_limit
+        self._waypoints: list[dict] = [{'lat': p['lat'], 'lon': p['lon']} for p in route._pts]
+        self._speeds:    list[float] = [p['speed_kn'] for p in route._pts]
+        self._wp_cum_dist_nm: list[float] = self._build_cum_dist(self._waypoints)
+        self.current_waypoint_index = 0
+        self.current_speed_actual_kn = 0.0
+        self._speed_initialized = False
+        self.cum_dist_nm = 0.0
+        self.destination_reached = False
+        self.lat = self._waypoints[0]['lat']
+        self.lon = self._waypoints[0]['lon']
+        self.heading = self._initial_heading()
+
         # NOTE: _load_opt_speeds() is intentionally NOT called here — we only pick up
         # optimized_speeds.csv written during this session, not leftovers from prior runs.
         self._rebuild_remaining_lut()    # build LUT after speeds are resolved
@@ -392,7 +384,7 @@ class Simulation:
     # ── optimized speed profile ──────────────────────────────────────────────
 
     def _load_opt_speeds(self):
-        path = STATIC_DIR / 'optimized_speeds.csv'
+        path = STATIC_DIR / 'source' / 'optimized_speeds.csv'
         if not path.exists():
             return
         mtime = path.stat().st_mtime
@@ -406,17 +398,17 @@ class Simulation:
                 opt_speeds = [float(row['speed_knots']) for row in reader]
             self._opt_speeds       = opt_speeds
             self._opt_speeds_mtime = mtime
-            self._rebuild_remaining_lut()
             print(f'[optimizer] loaded optimized_speeds.csv ({len(self._opt_speeds)} waypoints)')
             self._log('speeds_loaded',
                       f'optimized_speeds.csv loaded from disk ({len(self._opt_speeds)} waypoints)')
+            self._maybe_adopt_optimized()
         except Exception as e:
             print(f'[optimizer] failed to load optimized_speeds.csv: {e}')
 
     # ── optimized route (path_planning's GA output) ──────────────────────────
 
     def _load_opt_path(self):
-        path = STATIC_DIR / 'optimized_path.csv'
+        path = STATIC_DIR / 'source' / 'optimized_path.csv'
         if not path.exists():
             return
         mtime = path.stat().st_mtime
@@ -434,18 +426,142 @@ class Simulation:
             print(f'[optimizer] loaded optimized_path.csv ({len(self._opt_path)} waypoints)')
             self._log('path_loaded',
                       f'optimized_path.csv loaded from disk ({len(self._opt_path)} waypoints)')
+            self._maybe_adopt_optimized()
         except Exception as e:
             print(f'[optimizer] failed to load optimized_path.csv: {e}')
 
+    # ── waypoint-follower navigation (mirrors py_ship.py's dead-reckoning) ───
+
+    @staticmethod
+    def _build_cum_dist(waypoints: list[dict]) -> list[float]:
+        """cum[i] = geodesic distance (NM) from waypoints[0] to waypoints[i]."""
+        cum = [0.0] * len(waypoints)
+        for i in range(1, len(waypoints)):
+            _, d_m = _inv(waypoints[i - 1]['lon'], waypoints[i - 1]['lat'],
+                          waypoints[i]['lon'],     waypoints[i]['lat'])
+            cum[i] = cum[i - 1] + d_m * 0.000_539_957
+        return cum
+
+    def _initial_heading(self) -> float:
+        if len(self._waypoints) < 2:
+            return 0.0
+        az, _ = _inv(self._waypoints[0]['lon'], self._waypoints[0]['lat'],
+                     self._waypoints[1]['lon'], self._waypoints[1]['lat'])
+        return az
+
+    def _nearest_waypoint_index(self, lat: float, lon: float) -> int:
+        dists = [_inv(lon, lat, wp['lon'], wp['lat'])[1] for wp in self._waypoints]
+        return min(range(len(dists)), key=lambda i: dists[i])
+
+    def _rewind_to_start(self):
+        """Reset dead-reckoning state to waypoint 0 of the currently-active route
+        (called with self._lock held)."""
+        self.current_waypoint_index  = 0
+        self.lat                     = self._waypoints[0]['lat']
+        self.lon                     = self._waypoints[0]['lon']
+        self.heading                 = self._initial_heading()
+        self.current_speed_actual_kn = 0.0
+        self._speed_initialized      = False
+        self.cum_dist_nm             = 0.0
+        self.destination_reached     = False
+
+    def _adopt_new_route(self, waypoints: list[dict], speeds: list[float]):
+        """Hot-swap the ship onto a freshly-arrived optimized path/speed pair,
+        keeping its current position and progress — it just retargets to
+        whichever waypoint in the new list is nearest, same resync method
+        py_ship.py uses when a fresh waypoints message arrives (called with
+        self._lock held)."""
+        self._waypoints      = waypoints
+        self._speeds         = speeds
+        self._wp_cum_dist_nm = self._build_cum_dist(waypoints)
+        self.current_waypoint_index = self._nearest_waypoint_index(self.lat, self.lon)
+        self.destination_reached    = False
+
+    def _maybe_adopt_optimized(self):
+        """Once both optimized_path.csv and optimized_speeds.csv from the same
+        optimizer cycle have loaded, switch the ship onto them. Re-fires on
+        every subsequent optimizer cycle that produces newer files."""
+        if self._opt_path is None or self._opt_speeds is None:
+            return
+        if (self._opt_path_mtime == self._adopted_path_mtime and
+                self._opt_speeds_mtime == self._adopted_speeds_mtime):
+            return
+        with self._lock:
+            self._adopt_new_route(self._opt_path, self._opt_speeds)
+            self._adopted_path_mtime   = self._opt_path_mtime
+            self._adopted_speeds_mtime = self._opt_speeds_mtime
+            wp = self.current_waypoint_index
+        self._rebuild_remaining_lut()
+        print(f'[optimizer] ship adopted optimized route, resuming at waypoint {wp}')
+        self._log('route_adopted',
+                  f'Ship transitioned to optimized path/speed ({len(self._opt_path)} waypoints, '
+                  f'resuming at waypoint {wp})', level='ok')
+
+    def _target_speed_kn(self) -> float:
+        """The assigned speed of the waypoint currently being headed toward."""
+        if not self._speeds:
+            return 0.0
+        idx = min(self.current_waypoint_index, len(self._speeds) - 1)
+        return float(self._speeds[idx])
+
+    def _ramp_current_speed(self, advance_min: float):
+        """Advance current_speed_actual_kn toward _target_speed_kn(), limited to
+        acc_limit (kn/hr) — mirrors py_ship.py's ramp_current_speed()."""
+        target = self._target_speed_kn()
+        if not self._speed_initialized:
+            self.current_speed_actual_kn = target
+            self._speed_initialized = True
+            return
+        max_delta = self.acc_limit * (advance_min / 60.0)
+        delta = max(-max_delta, min(max_delta, target - self.current_speed_actual_kn))
+        self.current_speed_actual_kn += delta
+
+    def _advance(self, advance_min: float):
+        """Steer toward the current target waypoint, ramping speed and advancing
+        current_waypoint_index on arrival — mirrors py_ship.py's update_state()
+        (called with self._lock held)."""
+        if self.destination_reached or advance_min <= 0:
+            return
+        self._ramp_current_speed(advance_min)
+
+        target = self._waypoints[self.current_waypoint_index]
+        heading, dist_to_target_m = _inv(self.lon, self.lat, target['lon'], target['lat'])
+        speed_mps = self.current_speed_actual_kn * 0.514_444
+        if speed_mps <= 0:
+            self.heading = heading
+            return
+        travel_m = speed_mps * advance_min * 60.0
+
+        while travel_m > dist_to_target_m:
+            if self.current_waypoint_index + 1 < len(self._waypoints):
+                residual = travel_m - dist_to_target_m
+                self.current_waypoint_index += 1
+                self.lat, self.lon = target['lat'], target['lon']
+                self.cum_dist_nm  += dist_to_target_m * 0.000_539_957
+                target = self._waypoints[self.current_waypoint_index]
+                heading, dist_to_target_m = _inv(self.lon, self.lat, target['lon'], target['lat'])
+                travel_m = residual
+            else:
+                self.lat, self.lon = target['lat'], target['lon']
+                self.cum_dist_nm  += dist_to_target_m * 0.000_539_957
+                self.heading = heading
+                self.destination_reached = True
+                return
+
+        self.lon, self.lat = _fwd(self.lon, self.lat, heading, travel_m)
+        self.cum_dist_nm  += travel_m * 0.000_539_957
+        self.heading = heading
+
     def _rebuild_remaining_lut(self):
-        """Build a lookup table: lut[wp] = projected minutes remaining from waypoint wp."""
-        pts = self._route._pts
-        opt = self._opt_speeds
-        n   = len(pts)
-        lut = [0.0] * n
+        """Build a lookup table: lut[wp] = projected minutes remaining from waypoint wp,
+        against the currently-active waypoint/speed list."""
+        dists  = self._wp_cum_dist_nm
+        speeds = self._speeds
+        n      = len(dists)
+        lut    = [0.0] * n
         for i in range(n - 2, -1, -1):
-            seg_nm = pts[i + 1]['cum_dist_nm'] - pts[i]['cum_dist_nm']
-            spd    = opt[min(i, len(opt) - 1)] if opt else pts[i]['speed_kn']
+            seg_nm = dists[i + 1] - dists[i]
+            spd    = speeds[min(i, len(speeds) - 1)] if speeds else 0.0
             lut[i] = lut[i + 1] + ((seg_nm / spd * 60.0) if spd > 0 else 0.0)
         self._remaining_time_lut = lut  # atomic assignment — safe across threads
 
@@ -542,8 +658,9 @@ class Simulation:
 
     def play(self):
         with self._lock:
-            if self.sim_time >= self._route.total_time:
+            if self.destination_reached:
                 self.sim_time = 0.0
+                self._rewind_to_start()
             first_start = self._start_real_time is None
             if first_start:
                 self._start_real_time = datetime.now(VAN_TZ)
@@ -570,6 +687,16 @@ class Simulation:
             self._last_wall       = None
             self._start_real_time = None
             self._last_state_write_min = -999.0
+            # Fresh mission — back onto the baseline route/speed until a new
+            # optimizer cycle completes and re-adopts (see _maybe_adopt_optimized).
+            self._waypoints = [{'lat': p['lat'], 'lon': p['lon']} for p in self._route._pts]
+            self._speeds    = [p['speed_kn'] for p in self._route._pts]
+            self._wp_cum_dist_nm = self._build_cum_dist(self._waypoints)
+            self._rewind_to_start()
+            self._opt_speeds, self._opt_speeds_mtime     = None, None
+            self._opt_path,   self._opt_path_mtime       = None, None
+            self._adopted_path_mtime, self._adopted_speeds_mtime = None, None
+        self._rebuild_remaining_lut()
         self._last_opt_mammal_key = None
         self._mission_log = []
         self._log('reset', 'Mission reset — new run started', t=0.0)
@@ -615,39 +742,43 @@ class Simulation:
 
     def tick(self) -> dict:
         with self._lock:
-            if self.playing:
+            if self.playing and not self.destination_reached:
                 now = time.monotonic()
                 if self._last_wall is not None:
-                    advance       = (now - self._last_wall) * self.speed_factor / REAL_SECS_PER_SIM_MIN
-                    self.sim_time = min(self.sim_time + advance, self._route.total_time)
-                    if self.sim_time >= self._route.total_time:
+                    advance_min = (now - self._last_wall) * self.speed_factor / REAL_SECS_PER_SIM_MIN
+                    self.sim_time += advance_min
+                    self._advance(advance_min)
+                    if self.destination_reached:
                         self.playing = False
                 self._last_wall = time.monotonic()
 
             t            = self.sim_time
-            pos          = self._route.at(t)
+            lat, lon     = self.lat, self.lon
+            heading      = self.heading
+            speed_kn     = self.current_speed_actual_kn
+            cum_dist_nm  = self.cum_dist_nm
+            wp           = self.current_waypoint_index
+            total_dist_nm  = self._wp_cum_dist_nm[-1] if self._wp_cum_dist_nm else 0.0
+            dest_reached = self.destination_reached
             start_real_t = self._start_real_time
-            opt_speeds   = self._opt_speeds
             opt_path_mtime = self._opt_path_mtime
 
-        if opt_speeds is not None:
-            pos['speed_kn'] = opt_speeds[min(pos['wp_idx'], len(opt_speeds) - 1)]
-
         elapsed_days = t / (60.0 * 24.0)
-        cost = PILOTAGE_DIST_RATE * pos['cum_dist_nm'] + PILOTAGE_TIME_RATE * elapsed_days
+        cost = PILOTAGE_DIST_RATE * cum_dist_nm + PILOTAGE_TIME_RATE * elapsed_days
 
         # Projected remaining + final cost using current speed profile
         lut = self._remaining_time_lut
-        wp  = pos['wp_idx']
         if lut:
             remaining_min  = lut[min(wp, len(lut) - 1)]
             remaining_days = remaining_min / (60.0 * 24.0)
-            remaining_dist = self._route.total_dist_nm - pos['cum_dist_nm']
+            remaining_dist = max(0.0, total_dist_nm - cum_dist_nm)
             proj_remaining = round(PILOTAGE_DIST_RATE * remaining_dist + PILOTAGE_TIME_RATE * remaining_days, 2)
             proj_final     = round(cost + PILOTAGE_DIST_RATE * remaining_dist + PILOTAGE_TIME_RATE * remaining_days, 2)
+            eta            = round(t + remaining_min, 1)
         else:
             proj_remaining = None
             proj_final     = None
+            eta             = round(t, 1)
 
         # Simulated Vancouver time
         if start_real_t is not None:
@@ -662,14 +793,16 @@ class Simulation:
 
         state = dict(
             type          = 'state',
-            sim_time      = round(t,                           2),
-            eta           = round(self._route.total_time,      1),
-            total_dist_nm = round(self._route.total_dist_nm,   2),
-            lat           = round(pos['lat'],                  6),
-            lon           = round(pos['lon'],                  6),
-            speed_kn      = round(pos['speed_kn'],             2),
-            heading       = round(pos['heading'],              1),
-            cum_dist_nm   = round(pos['cum_dist_nm'],          3),
+            sim_time      = round(t,                2),
+            eta           = eta,
+            total_dist_nm = round(total_dist_nm,     2),
+            lat           = round(lat,                6),
+            lon           = round(lon,                6),
+            speed_kn      = round(speed_kn,           2),
+            heading       = round(heading,            1),
+            cum_dist_nm   = round(cum_dist_nm,        3),
+            wp_idx        = wp,
+            destination_reached = dest_reached,
             pilotage_cost      = round(cost,           2),
             proj_remaining     = proj_remaining,
             proj_final         = proj_final,
@@ -698,11 +831,10 @@ class Simulation:
                     ['sim_time','lat','lon','heading','speed_kn','cum_dist_nm','pilotage_cost']})
 
         # Publish ship_state.yaml every STATE_INTERVAL sim-minutes while playing
-        if self.playing or (t >= self._route.total_time - 0.1):
+        if self.playing or dest_reached:
             crossed = int(t / self._STATE_INTERVAL)
             last    = int(self._last_state_write_min / self._STATE_INTERVAL)
-            if crossed > last or (t >= self._route.total_time - 0.1 and
-                                  self._last_state_write_min < self._route.total_time - 0.1):
+            if crossed > last or (dest_reached and self._last_state_write_min < t):
                 self._last_state_write_min = t
                 self._write_active_state(state)
 
@@ -712,20 +844,30 @@ class Simulation:
     def publish_now(self):
         """Write the current ship state to YAML immediately, regardless of interval."""
         with self._lock:
-            t   = self.sim_time
-            pos = self._route.at(t)
+            t           = self.sim_time
+            lat, lon    = self.lat, self.lon
+            heading     = self.heading
+            speed_kn    = self.current_speed_actual_kn
+            cum_dist_nm = self.cum_dist_nm
+            wp          = self.current_waypoint_index
+            dest_reached  = self.destination_reached
+            total_dist_nm = self._wp_cum_dist_nm[-1] if self._wp_cum_dist_nm else 0.0
         elapsed_days = t / (60.0 * 24.0)
-        cost = PILOTAGE_DIST_RATE * pos['cum_dist_nm'] + PILOTAGE_TIME_RATE * elapsed_days
+        cost = PILOTAGE_DIST_RATE * cum_dist_nm + PILOTAGE_TIME_RATE * elapsed_days
+        lut = self._remaining_time_lut
+        eta = round(t + lut[min(wp, len(lut) - 1)], 1) if lut else round(t, 1)
         state = dict(
-            sim_time      = round(t,                         2),
-            eta           = round(self._route.total_time,    1),
-            total_dist_nm = round(self._route.total_dist_nm, 2),
-            lat           = round(pos['lat'],                6),
-            lon           = round(pos['lon'],                6),
-            speed_kn      = round(pos['speed_kn'],           2),
-            heading       = round(pos['heading'],            1),
-            cum_dist_nm   = round(pos['cum_dist_nm'],        3),
-            pilotage_cost = round(cost,                      2),
+            sim_time      = round(t,             2),
+            eta           = eta,
+            total_dist_nm = round(total_dist_nm, 2),
+            lat           = round(lat,            6),
+            lon           = round(lon,            6),
+            speed_kn      = round(speed_kn,       2),
+            heading       = round(heading,        1),
+            cum_dist_nm   = round(cum_dist_nm,    3),
+            wp_idx        = wp,
+            destination_reached = dest_reached,
+            pilotage_cost = round(cost,           2),
         )
         self._write_active_state(state)
 
@@ -735,10 +877,10 @@ class Simulation:
 
     def _write_active_state(self, s: dict):
         t   = s['sim_time']
-        wp  = self._route.nearest_waypoint_index(t)
+        wp  = s['wp_idx']
         rem = max(0.0, s['eta'] - t)
         pct = round(t / s['eta'] * 100, 1) if s['eta'] > 0 else 0.0
-        status = 'voyage_completed' if t >= s['eta'] - 0.5 else 'voyage_in_progress'
+        status = 'voyage_completed' if s.get('destination_reached') else 'voyage_in_progress'
 
         doc = {
             'status':   status,
@@ -750,7 +892,7 @@ class Simulation:
                 'longitude':              s['lon'],
                 'heading_deg':            s['heading'],
                 'nearest_waypoint_index': wp,
-                'waypoints_total':        len(self._route._pts),
+                'waypoints_total':        len(self._waypoints),
             },
             'motion': {
                 'speed_kn':              s['speed_kn'],
@@ -855,21 +997,26 @@ class Simulation:
             proc.wait()
             log_file.close()
 
-            # Locate the Runs/ folder this invocation created by grepping the ship
-            # node's own log for the line it prints on startup — works identically
-            # for both versions now that both py_ship.py's write into the same
-            # unified Runs/ folder and print the same startup line.
+            # Locate the Runs/ folder this invocation created. Start_MUTE.sh
+            # always prints "Run complete. Directory: <path>" as its last line
+            # (v2's RUN_DIR is created upfront; v1's is discovered internally
+            # from its own ship node log — either way that final line is the
+            # authoritative answer), and this process's own optimizer.log
+            # (log_path, above) captured the launcher's whole stdout, so no
+            # separate /tmp log lookup is needed — that path only ever existed
+            # for v1 (v2 writes straight into $RUN_DIR/logs instead), which
+            # silently broke this discovery for every v2 run.
             run_dir = None
-            ship_log = TMPLOG_DIR / 'ship.log'
-            if ship_log.exists():
-                m = re.search(r'Run directory: (\S+)', ship_log.read_text(errors='replace'))
+            if log_path.exists():
+                m = re.search(r'Run complete\. Directory: (\S+)', log_path.read_text(errors='replace'))
                 if m:
                     run_dir = Path(m.group(1))
 
             src = run_dir / 'optimized_speeds.csv' if run_dir else None
-            dst = STATIC_DIR / 'optimized_speeds.csv'
+            dst = STATIC_DIR / 'source' / 'optimized_speeds.csv'
             if src is not None and src.exists():
                 import shutil
+                dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst)
                 print(f'[optimizer] copied optimized_speeds.csv → {dst}  (from {src})')
                 self._load_opt_speeds()   # pick it up immediately
@@ -886,9 +1033,10 @@ class Simulation:
             # so this copy is harmless either way, just not very interesting to
             # show as a second line when it's identical to the baseline).
             path_src = run_dir / 'waypoints.csv' if run_dir else None
-            path_dst = STATIC_DIR / 'optimized_path.csv'
+            path_dst = STATIC_DIR / 'source' / 'optimized_path.csv'
             if path_src is not None and path_src.exists():
                 import shutil
+                path_dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path_src, path_dst)
                 print(f'[optimizer] copied waypoints.csv → {path_dst}  (from {path_src})')
                 self._load_opt_path()   # pick it up immediately
@@ -1093,19 +1241,18 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _speed_profile_data(self):
-        sim        = _SIM
-        route      = _ROUTE
-        current_wp = route.nearest_waypoint_index(sim.sim_time)
+        sim = _SIM
+        with sim._lock:
+            waypoints  = list(sim._waypoints)
+            speeds     = list(sim._speeds)
+            current_wp = sim.current_waypoint_index
+            is_optimized     = sim._opt_speeds is not None
+            opt_speeds_mtime = sim._opt_speeds_mtime
 
-        if sim._opt_speeds:
-            speeds   = sim._opt_speeds
-            source   = 'optimized'
-            last_upd = (datetime.fromtimestamp(sim._opt_speeds_mtime, tz=VAN_TZ)
-                        .strftime('%H:%M:%S %Z') if sim._opt_speeds_mtime else 'unknown')
-        else:
-            speeds   = [p['speed_kn'] for p in route._pts]
-            source   = 'baseline'
-            last_upd = 'N/A (baseline only)'
+        source   = 'optimized' if is_optimized else 'baseline'
+        last_upd = ((datetime.fromtimestamp(opt_speeds_mtime, tz=VAN_TZ)
+                    .strftime('%H:%M:%S %Z') if opt_speeds_mtime else 'unknown')
+                    if is_optimized else 'N/A (baseline only)')
 
         sightings = []
         if sim._last_opt_mammal_key:
@@ -1114,10 +1261,10 @@ class Handler(BaseHTTPRequestHandler):
                     sightings.append(sim._mammals[mid].species_full + ' -- sighted ' + sighted_at)
 
         profile = []
-        for i, pt in enumerate(route._pts):
+        for i, pt in enumerate(waypoints):
             if i < current_wp:
                 continue
-            spd = speeds[min(i, len(speeds) - 1)]
+            spd = speeds[min(i, len(speeds) - 1)] if speeds else 0.0
             profile.append({'wp': i, 'lat': round(pt['lat'], 5),
                             'lon': round(pt['lon'], 5), 'speed_kn': round(spd, 2)})
 

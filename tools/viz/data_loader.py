@@ -66,13 +66,15 @@ def load_run(run_dir: Path) -> dict:
         data['original_waypoints'] = pd.read_csv(orig_wp) if orig_wp.exists() else None
         data['optimized_waypoints'] = pd.read_csv(opt_wp) if opt_wp.exists() else None
     else:
-        # v2: no route optimization, so there's a single fixed waypoint list
-        # instead of a v1-style original/optimized pair — use it for both, which
-        # naturally makes _is_path_optimized() report "unchanged" as expected.
-        wp_path = run_dir / 'waypoints.csv'
-        wp = pd.read_csv(wp_path) if wp_path.exists() else None
-        data['original_waypoints'] = wp
-        data['optimized_waypoints'] = wp
+        # v2: baseline_waypoints.csv is a run-start snapshot of the original
+        # source route (saved by tools/plot_route_maps.py, before any
+        # optimization) — waypoints.csv is route_optimization's actual
+        # (upsampled, full-resolution) result. Both full baseline resolution,
+        # so _is_path_optimized() can compare them directly.
+        orig_wp_path = run_dir / 'baseline_waypoints.csv'
+        opt_wp_path = run_dir / 'waypoints.csv'
+        data['original_waypoints'] = pd.read_csv(orig_wp_path) if orig_wp_path.exists() else None
+        data['optimized_waypoints'] = pd.read_csv(opt_wp_path) if opt_wp_path.exists() else None
 
     data['sim_results'] = parse_simulation_results(run_dir / 'simulation_results.txt')
 

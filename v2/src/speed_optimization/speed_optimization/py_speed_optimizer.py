@@ -63,7 +63,11 @@ class SpeedOptimizer(Node):
 
     def __init__(self):
         super().__init__('speed_optimizer_node')
-        self.waypoints = []
+        self.waypoints = []            # downsampled subset actually used as GA decision variables
+        self.full_waypoints = []       # full-resolution waypoints as received from path_planning
+        self._full_s = None            # cumulative distance (m) of each full_waypoints entry
+        self._downsample_idx = []      # indices into full_waypoints chosen as GA control points
+        self.speed_num_waypoints = 30  # overwritten from optimization.num_waypoints in load_voyage_definition
         self.case_study = 'Case_3'
         self.TL_model_path = str(src_dir / 'noise_propagation_model' / 'noise_propagation_model' / 'models' / 'RBF' / 'model_single_freq')
 
@@ -96,8 +100,14 @@ class SpeedOptimizer(Node):
         self.original_speeds = []
         self.nominal_time_hr = None
 
-        # Run directory state
-        self.run_dir = None
+        # Run directory — created by Start_MUTE.sh (tools/make_run_dir.py)
+        # before any node starts.
+        run_dir_env = os.environ.get('MUTE_RUN_DIR')
+        if not run_dir_env:
+            raise RuntimeError(
+                'MUTE_RUN_DIR not set — the run directory must be created by '
+                'Start_MUTE.sh (tools/make_run_dir.py) before this node starts.')
+        self.run_dir = Path2(run_dir_env)
         self.speeds_saved = False
         self._last_problem = None
         self._min_f_values = None
@@ -116,10 +126,6 @@ class SpeedOptimizer(Node):
         self.speed_ready_publisher = self.create_publisher(Bool, '/speed_ready', LATCHED_QOS)
 
         ######### Subscriptions
-        # Subscribe to run directory from ship node (latched)
-        self.run_dir_sub = self.create_subscription(
-            String, '/run_directory', self.run_directory_callback, LATCHED_QOS)
-
         self.mammal_current_states = np.empty((0,), dtype=State)
         self.mammal_motion_configs = {}   # {mammal_index: {motion, csv_path}}
 
@@ -171,14 +177,9 @@ class SpeedOptimizer(Node):
         shoreline = Polyshp(shoreline_paths)
         self.shoreline_polygons = shoreline.get_polygons(lat_min, lat_max, lon_min, lon_max)
 
-    # --- Run directory / ready handshake ---
-    def run_directory_callback(self, msg):
-        self.run_dir = Path2(msg.data)
-        self.get_logger().info(f'Received run directory: {self.run_dir}')
-        self.try_save_and_signal()
-
+    # --- Ready handshake ---
     def try_save_and_signal(self):
-        if self.run_dir is None or self.speeds_saved:
+        if self.speeds_saved:
             return
         if len(self.optimized_speed) > 0:
             self.save_speeds_and_signal()
@@ -234,6 +235,11 @@ class SpeedOptimizer(Node):
             voyage_config_path = src_dir.parent.parent / 'config' / 'voyage_config.yaml'
             with open(voyage_config_path, 'r') as f:
                 vcfg = yaml.safe_load(f)
+            # GA-tuning parameters (speed_optimization.*) live in their own
+            # file, separate from voyage_config.yaml's ship/route/voyage terms.
+            opt_config_path = src_dir.parent.parent / 'config' / 'optimization_config.yaml'
+            with open(opt_config_path, 'r') as f:
+                ocfg = yaml.safe_load(f)
 
             csv_file_path = src_dir.parent.parent / vcfg['route']['waypoints_csv']
             ship = vcfg['ship']
@@ -242,29 +248,30 @@ class SpeedOptimizer(Node):
             self.min_v       = float(ship.get('min_speed_kn', 0.0))
             self.max_v       = float(ship.get('max_speed_kn', 0.0))
             self.acc_limit   = float(ship.get('acceleration_limit_kn_per_hr', 1.5))
-            self.sel_max_weight = float(vcfg.get('optimization', {}).get('sel_max_weight', 0.75))
+            self.sel_max_weight = float(ocfg.get('speed_optimization', {}).get('sel_max_weight', 0.75))
             self.time_penalty_weight = float(
-                vcfg.get('optimization', {}).get('time_penalty_weight', 10.0))
+                ocfg.get('speed_optimization', {}).get('time_penalty_weight', 10.0))
+            self.speed_num_waypoints = int(ocfg.get('speed_optimization', {}).get('num_waypoints', 30))
             self.get_logger().info(
                 f"Ship: Type={self.ship_type}, Length={self.ship_length} ft, "
                 f"Speed=[{self.min_v}, {self.max_v}] kn, Acc limit={self.acc_limit} kn/hr, "
                 f"SEL max weight={self.sel_max_weight}, Time penalty weight={self.time_penalty_weight} "
-                f"(from voyage_config.yaml). Note: v2 ignores schedule_slack_hr/dist_tolerance_nm — "
-                f"those are v1-only concepts (v1 has a fixed time budget and a distance constraint; "
-                f"v2 has a fixed route and a free time budget).")
+                f"(from voyage_config.yaml/optimization_config.yaml). Note: v2 ignores "
+                f"schedule_slack_hr/dist_tolerance_nm — those are v1-only concepts (v1 has a fixed "
+                f"time budget and a distance constraint; v2 has a fixed route and a free time budget).")
 
             voyage_data = pd.read_csv(csv_file_path, header=None)
             if len(voyage_data.columns) < 4:
                 self.get_logger().error("CSV has insufficient columns.")
                 return
 
-            # original_speeds must correspond row-for-row with the downsampled
-            # waypoints path_planning publishes (self.waypoints), so the viz
-            # dashboard can pair them up by index — use the same evenly-spaced
-            # downsampling here, keyed off the same config value.
-            num_waypoints_target = int(vcfg['route'].get('num_waypoints', 30))
-            idx = self._downsample_indices(len(voyage_data), num_waypoints_target)
-            self.original_speeds = voyage_data.iloc[idx, 1].tolist()
+            # Full baseline resolution, no downsampling — path_planning now
+            # publishes waypoints at this same full resolution (see
+            # optimization_config.yaml's route_optimization.num_waypoints
+            # comment), so this stays row-for-row comparable with
+            # optimized_speeds.csv for the viz dashboard without needing to
+            # match anyone's GA-tractable working resolution.
+            self.original_speeds = voyage_data.iloc[:, 1].tolist()
             # nominal_time_hr uses the full-resolution baseline for accuracy —
             # it's just a scalar reference for the time penalty, not tied to
             # the GA's decision-variable granularity.
@@ -283,14 +290,31 @@ class SpeedOptimizer(Node):
             self.get_logger().error(f"YAML parse error: {e}")
             raise SystemExit("Terminating.")
 
-    def _downsample_indices(self, n_rows: int, n_target: int) -> list:
-        """Evenly-spaced row indices spanning the full route, always keeping the
-        first and last row — mirrors path_planning's downsampling exactly so the
-        two nodes independently land on the same waypoint indices."""
-        if n_target <= 1 or n_rows <= n_target:
-            return list(range(n_rows))
-        step = (n_rows - 1) / (n_target - 1)
-        return sorted({round(i * step) for i in range(n_target)})
+    def _downsample_indices_by_distance(self, waypoints, n_target: int):
+        """Pick n_target indices from `waypoints`, evenly spaced by cumulative
+        geodesic distance along the route — not raw row index. The route's
+        point density is uneven (inherited from the baseline CSV), so
+        index-based spacing would give wildly uneven physical spacing between
+        GA decision variables. Always keeps the first and last point. Returns
+        (indices, cumulative_distance_m for every point in `waypoints`) — the
+        caller needs the latter again later, to upsample the optimized speeds
+        back out to full resolution.
+        """
+        n_rows = len(waypoints)
+        lats = np.array([wp.latitude for wp in waypoints])
+        lons = np.array([wp.longitude for wp in waypoints])
+        if n_rows > 1:
+            _, _, seg = GEODESIC.inv(lons[:-1], lats[:-1], lons[1:], lats[1:])
+            cum_dist = np.concatenate([[0.0], np.cumsum(seg)])
+        else:
+            cum_dist = np.zeros(n_rows)
+
+        if n_target <= 1 or n_rows <= n_target or cum_dist[-1] <= 0:
+            return list(range(n_rows)), cum_dist
+
+        target_dist = np.linspace(0.0, cum_dist[-1], n_target)
+        idx = sorted({int(np.argmin(np.abs(cum_dist - td))) for td in target_dist})
+        return idx, cum_dist
 
     def _compute_nominal_time_hr(self, voyage_data) -> float:
         """Total voyage time (hr) if the ship followed the original per-waypoint
@@ -346,8 +370,14 @@ class SpeedOptimizer(Node):
         if self._waypoints_msg_received:
             return
         self._waypoints_msg_received = True
-        self.waypoints = msg.waypoints
+        self.full_waypoints = msg.waypoints
+        self._downsample_idx, self._full_s = self._downsample_indices_by_distance(
+            self.full_waypoints, self.speed_num_waypoints)
+        self.waypoints = [self.full_waypoints[i] for i in self._downsample_idx]
         self.n_waypoints = len(self.waypoints)
+        self.get_logger().info(
+            f'Received {len(self.full_waypoints)} full-resolution waypoints, '
+            f'downsampled to {self.n_waypoints} for the speed GA.')
 
     def run_speed_optimization(self):
         try:
@@ -444,7 +474,21 @@ class SpeedOptimizer(Node):
         )
 
         self.get_logger().info(f"Optimized speeds (knots): {res.X}")
-        self.optimized_speed = list(res.X)
+
+        # Upsample back to full resolution — same principle as the route
+        # optimizer's dense decode: the GA only ever searched/evaluated at
+        # self.n_waypoints (coarse, GA-tractable), but the published result
+        # must match path_planning's full-resolution waypoint count. Plain
+        # linear interpolation over distance, not a spline — it can't
+        # overshoot past its two neighboring optimized values, which matters
+        # here since speed has a hard [min_v, max_v] bound that a spline
+        # could violate between control points; the ship's own
+        # acceleration-limited ramping smooths over the rest downstream.
+        control_dist = self._full_s[self._downsample_idx]
+        self.optimized_speed = list(np.interp(self._full_s, control_dist, res.X))
+        self.get_logger().info(
+            f'Upsampled optimized speeds from {self.n_waypoints} to '
+            f'{len(self.optimized_speed)} (full resolution).')
 
         self._last_problem = problem
         self._min_f_values = callback_obj.min_f_values
